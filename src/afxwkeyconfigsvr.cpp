@@ -330,6 +330,21 @@ bool IsValidVirtualCode(std::string_view encoded) {
     return modifiers >= 0 && modifiers <= 7 && encoded.substr(1) != "009";
 }
 
+bool IsFunctionKeyVirtualCode(std::string_view encoded) {
+    if (!IsFourDigits(encoded)) return false;
+    const int keyCode = (encoded[1] - '0') * 100 + (encoded[2] - '0') * 10 + (encoded[3] - '0');
+    return keyCode >= 112 && keyCode <= 123;
+}
+
+bool IsValidInputVirtualCode(std::string_view encoded, std::string_view mode, std::string& error) {
+    if (!IsValidVirtualCode(encoded)) return false;
+    if (mode == "NORMAL" && IsFunctionKeyVirtualCode(encoded)) {
+        error = "ファイル管理画面のF1～F12割り当ては、あふｗ本体の設定画面で行ってください。";
+        return false;
+    }
+    return true;
+}
+
 std::string BuildConfig(const std::vector<Entry>& entries) {
     std::ostringstream result;
     result << "\xEF\xBB\xBF[KEYCUST]\r\nON=1\r\n\r\n";
@@ -572,7 +587,7 @@ void HandleSave(SOCKET client, const HttpRequest& request) {
             return;
         }
         entry = {mode->second, input->second, kind->second, value->second};
-        if (!IsValidEntry(entry, error) || !IsValidVirtualCode(entry.input) ||
+        if (!IsValidEntry(entry, error) || !IsValidInputVirtualCode(entry.input, entry.mode, error) ||
             (entry.kind == "swap" && !IsValidVirtualCode(entry.value))) {
             SendError(client, 400, "Bad Request", error.empty() ? "使用できない仮想キーコードです。" : error);
             return;
