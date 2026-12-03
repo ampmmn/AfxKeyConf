@@ -1,7 +1,10 @@
 #include <winsock2.h>
 #include <windows.h>
 #include <shellapi.h>
+#include <shlobj.h>
 #include <ws2tcpip.h>
+#include <wrl.h>
+#include <WebView2.h>
 
 #include <algorithm>
 #include <array>
@@ -17,6 +20,7 @@
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -24,9 +28,15 @@ namespace {
 constexpr int kHtmlResource = 101;
 constexpr int kSpecificationResource = 102;
 constexpr unsigned long kMaximumRequestBytes = 1024 * 1024;
-constexpr auto kHeartbeatTimeout = std::chrono::minutes(5);
 constexpr wchar_t kMutexName[] = L"Global\\AfxKeyConfigServer.Instance.v1";
-constexpr wchar_t kPortMappingName[] = L"Local\\AfxKeyConfigServer.Port.v1";
+constexpr wchar_t kApplicationMappingName[] = L"Local\\AfxKeyConfigServer.Window.v1";
+constexpr wchar_t kWindowClassName[] = L"AfxKeyConfigServerWindow.v1";
+constexpr UINT kDirtyStateMessage = WM_APP + 1;
+
+struct SharedApplicationState {
+    volatile LONG port;
+    volatile LONG64 window;
+};
 
 struct Entry {
     std::string mode;
@@ -58,8 +68,19 @@ struct ConfigSnapshot {
 std::filesystem::path g_configPath;
 std::string g_html;
 std::vector<CatalogItem> g_catalog;
-std::atomic<long long> g_lastHeartbeat{0};
+std::atomic_bool g_serverStop{false};
 unsigned short g_serverPort = 0;
+SOCKET g_serverSocket = INVALID_SOCKET;
+std::thread g_serverThread;
+HWND g_window = nullptr;
+SharedApplicationState* g_sharedState = nullptr;
+Microsoft::WRL::ComPtr<ICoreWebView2Environment> g_webViewEnvironment;
+Microsoft::WRL::ComPtr<ICoreWebView2Controller> g_webViewController;
+Microsoft::WRL::ComPtr<ICoreWebView2> g_webView;
+std::wstring g_webViewUserDataPath;
+bool g_isDirty = false;
+bool g_webViewReady = false;
+bool g_closePending = false;
 
 std::string Trim(std::string value) {
     const auto first = value.find_first_not_of(" \t\r\n");
@@ -639,26 +660,11 @@ void HandleClient(SOCKET client) {
         SendAll(client, HttpResponse(200, "OK", "text/html; charset=utf-8", g_html));
     } else if (request.method == "GET" && request.path == "/api/state") {
         HandleState(client);
-    } else if (request.method == "POST" && request.path == "/api/heartbeat") {
-        if (!IsSameOrigin(request)) {
-            SendError(client, 403, "Forbidden", "許可されていないアクセスです。");
-            return;
-        }
-        g_lastHeartbeat.store(std::chrono::duration_cast<std::chrono::seconds>(
-            std::chrono::steady_clock::now().time_since_epoch()).count());
-        SendAll(client, HttpResponse(204, "No Content", "text/plain; charset=utf-8", {}));
     } else if (request.method == "POST" && request.path == "/api/save") {
         HandleSave(client, request);
     } else {
         SendError(client, 404, "Not Found", "見つかりません。");
     }
-}
-
-bool IsHeartbeatExpired() {
-    const auto now = std::chrono::duration_cast<std::chrono::seconds>(
-        std::chrono::steady_clock::now().time_since_epoch()).count();
-    const auto last = g_lastHeartbeat.load();
-    return now - last > std::chrono::duration_cast<std::chrono::seconds>(kHeartbeatTimeout).count();
 }
 
 SOCKET StartServer(unsigned short& port) {
@@ -682,30 +688,225 @@ SOCKET StartServer(unsigned short& port) {
     return server;
 }
 
-bool OpenBrowser(unsigned short port) {
-    const std::wstring url = L"http://127.0.0.1:" + std::to_wstring(port) + L"/";
-    const auto result = reinterpret_cast<INT_PTR>(ShellExecuteW(nullptr, L"open", url.c_str(), nullptr, nullptr, SW_SHOWNORMAL));
-    return result > 32;
-}
-
 void ShowError(std::wstring_view message) {
-    MessageBoxW(nullptr, std::wstring(message).c_str(), L"あふｗ キー設定", MB_OK | MB_ICONERROR);
+    MessageBoxW(g_window, std::wstring(message).c_str(), L"あふｗ キー設定", MB_OK | MB_ICONERROR);
 }
 
-bool WaitForExistingPort(HANDLE mapping, unsigned short& port) {
-    auto* value = static_cast<volatile LONG*>(MapViewOfFile(mapping, FILE_MAP_READ, 0, 0, sizeof(LONG)));
-    if (!value) return false;
+bool WaitForExistingWindow(HANDLE mapping, HWND& window) {
+    auto* state = static_cast<const SharedApplicationState*>(MapViewOfFile(mapping, FILE_MAP_READ, 0, 0, sizeof(SharedApplicationState)));
+    if (!state) return false;
     for (int attempt = 0; attempt < 50; ++attempt) {
-        const LONG current = InterlockedCompareExchange(const_cast<volatile LONG*>(value), 0, 0);
-        if (current > 0 && current <= 65535) {
-            port = static_cast<unsigned short>(current);
-            UnmapViewOfFile(const_cast<LONG*>(value));
+        const LONG64 current = state->window;
+        const HWND currentWindow = reinterpret_cast<HWND>(static_cast<INT_PTR>(current));
+        if (currentWindow && IsWindow(currentWindow)) {
+            window = currentWindow;
+            UnmapViewOfFile(state);
             return true;
         }
         Sleep(100);
     }
-    UnmapViewOfFile(const_cast<LONG*>(value));
+    UnmapViewOfFile(state);
     return false;
+}
+
+void FocusWindow(HWND window) {
+    if (!IsWindow(window)) return;
+    ShowWindow(window, IsIconic(window) ? SW_RESTORE : SW_SHOW);
+    if (!SetForegroundWindow(window)) {
+        FLASHWINFO flash{};
+        flash.cbSize = sizeof(flash);
+        flash.hwnd = window;
+        flash.dwFlags = FLASHW_TRAY | FLASHW_TIMERNOFG;
+        flash.uCount = 3;
+        FlashWindowEx(&flash);
+    }
+}
+
+bool CheckWebView2Runtime() {
+    LPWSTR version = nullptr;
+    const HRESULT result = GetAvailableCoreWebView2BrowserVersionString(nullptr, &version);
+    const bool available = SUCCEEDED(result) && version != nullptr;
+    if (version) CoTaskMemFree(version);
+    if (available) return true;
+
+    const int choice = MessageBoxW(nullptr,
+        L"Microsoft Edge WebView2 Runtimeが見つかりません。\r\n"
+        L"Runtimeをインストールしてから、あらためて起動してください。\r\n\r\n"
+        L"ダウンロードページを開きますか？\r\n"
+        L"https://developer.microsoft.com/microsoft-edge/webview2/",
+        L"あふｗ キー設定", MB_YESNO | MB_ICONWARNING | MB_SETFOREGROUND);
+    if (choice == IDYES) {
+        ShellExecuteW(nullptr, L"open", L"https://developer.microsoft.com/microsoft-edge/webview2/",
+            nullptr, nullptr, SW_SHOWNORMAL);
+    }
+    return false;
+}
+
+bool PrepareWebView2UserDataPath() {
+    PWSTR localAppData = nullptr;
+    if (FAILED(SHGetKnownFolderPath(FOLDERID_LocalAppData, KF_FLAG_CREATE, nullptr, &localAppData)) || !localAppData) {
+        return false;
+    }
+    g_webViewUserDataPath = (std::filesystem::path(localAppData) / L"AfxKeyConfigServer" / L"WebView2").wstring();
+    CoTaskMemFree(localAppData);
+    std::error_code error;
+    std::filesystem::create_directories(g_webViewUserDataPath, error);
+    return !error;
+}
+
+void ServerLoop() {
+    while (!g_serverStop.load()) {
+        fd_set readSet;
+        FD_ZERO(&readSet);
+        FD_SET(g_serverSocket, &readSet);
+        timeval timeout{0, 200000};
+        const int ready = select(0, &readSet, nullptr, nullptr, &timeout);
+        if (ready == SOCKET_ERROR) {
+            if (!g_serverStop.load()) Sleep(100);
+            continue;
+        }
+        if (ready <= 0 || !FD_ISSET(g_serverSocket, &readSet)) continue;
+        SOCKET client = accept(g_serverSocket, nullptr, nullptr);
+        if (client == INVALID_SOCKET) continue;
+        HandleClient(client);
+        shutdown(client, SD_SEND);
+        closesocket(client);
+    }
+}
+
+void ResizeWebView() {
+    if (!g_webViewController || !g_window) return;
+    RECT bounds{};
+    GetClientRect(g_window, &bounds);
+    g_webViewController->put_Bounds(bounds);
+}
+
+void InitializeWebView(HWND window) {
+    const HRESULT result = CreateCoreWebView2EnvironmentWithOptions(nullptr, g_webViewUserDataPath.c_str(), nullptr,
+        Microsoft::WRL::Callback<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler>(
+            [window](HRESULT environmentResult, ICoreWebView2Environment* environment) -> HRESULT {
+                if (FAILED(environmentResult) || !environment) {
+                    ShowError(L"WebView2 Runtimeを初期化できませんでした。");
+                    DestroyWindow(window);
+                    return S_OK;
+                }
+                g_webViewEnvironment = environment;
+                const HRESULT controllerResult = environment->CreateCoreWebView2Controller(window,
+                    Microsoft::WRL::Callback<ICoreWebView2CreateCoreWebView2ControllerCompletedHandler>(
+                        [window](HRESULT result, ICoreWebView2Controller* controller) -> HRESULT {
+                            if (FAILED(result) || !controller) {
+                                ShowError(L"設定画面を作成できませんでした。");
+                                DestroyWindow(window);
+                                return S_OK;
+                            }
+                            g_webViewController = controller;
+                            if (FAILED(controller->get_CoreWebView2(&g_webView)) || !g_webView) {
+                                ShowError(L"WebView2の画面を取得できませんでした。");
+                                DestroyWindow(window);
+                                return S_OK;
+                            }
+
+                            EventRegistrationToken messageToken{};
+                            HRESULT eventResult = g_webView->add_WebMessageReceived(
+                                Microsoft::WRL::Callback<ICoreWebView2WebMessageReceivedEventHandler>(
+                                    [](ICoreWebView2*, ICoreWebView2WebMessageReceivedEventArgs* args) -> HRESULT {
+                                        LPWSTR message = nullptr;
+                                        if (SUCCEEDED(args->TryGetWebMessageAsString(&message)) && message) {
+                                            g_isDirty = wcscmp(message, L"dirty") == 0;
+                                            CoTaskMemFree(message);
+                                        }
+                                        return S_OK;
+                                    }).Get(), &messageToken);
+                            if (FAILED(eventResult)) {
+                                ShowError(L"画面状態の通知を設定できませんでした。");
+                                DestroyWindow(window);
+                                return S_OK;
+                            }
+
+                            EventRegistrationToken dialogToken{};
+                            eventResult = g_webView->add_ScriptDialogOpening(
+                                Microsoft::WRL::Callback<ICoreWebView2ScriptDialogOpeningEventHandler>(
+                                    [window](ICoreWebView2*, ICoreWebView2ScriptDialogOpeningEventArgs* args) -> HRESULT {
+                                        COREWEBVIEW2_SCRIPT_DIALOG_KIND kind{};
+                                        if (FAILED(args->get_Kind(&kind))) return S_OK;
+                                        LPWSTR message = nullptr;
+                                        args->get_Message(&message);
+                                        if (kind == COREWEBVIEW2_SCRIPT_DIALOG_KIND_ALERT) {
+                                            MessageBoxW(window, message ? message : L"", L"あふｗ キー設定", MB_OK | MB_ICONINFORMATION);
+                                            args->Accept();
+                                        } else if (kind == COREWEBVIEW2_SCRIPT_DIALOG_KIND_CONFIRM) {
+                                            if (MessageBoxW(window, message ? message : L"続行しますか？",
+                                                L"あふｗ キー設定", MB_YESNO | MB_ICONQUESTION) == IDYES) {
+                                                args->Accept();
+                                            }
+                                        }
+                                        if (message) CoTaskMemFree(message);
+                                        return S_OK;
+                                    }).Get(), &dialogToken);
+                            if (FAILED(eventResult)) {
+                                ShowError(L"画面ダイアログを設定できませんでした。");
+                                DestroyWindow(window);
+                                return S_OK;
+                            }
+
+                            ResizeWebView();
+                            controller->put_IsVisible(TRUE);
+                            g_webViewReady = true;
+                            const std::wstring url = L"http://127.0.0.1:" + std::to_wstring(g_serverPort) + L"/";
+                            const HRESULT navigationResult = g_webView->Navigate(url.c_str());
+                            if (FAILED(navigationResult)) {
+                                ShowError(L"設定画面を読み込めませんでした。");
+                                DestroyWindow(window);
+                                return S_OK;
+                            }
+                            if (g_closePending) PostMessageW(window, WM_CLOSE, 0, 0);
+                            return S_OK;
+                        }).Get());
+                if (FAILED(controllerResult)) {
+                    ShowError(L"WebView2の画面を作成できませんでした。");
+                    DestroyWindow(window);
+                }
+                return S_OK;
+            }).Get());
+    if (FAILED(result)) {
+        ShowError(L"WebView2 Runtimeを初期化できませんでした。");
+        DestroyWindow(window);
+    }
+}
+
+LRESULT CALLBACK WindowProcedure(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
+    switch (message) {
+    case WM_SIZE:
+        ResizeWebView();
+        return 0;
+    case WM_CLOSE:
+        if (!g_webViewReady) {
+            g_closePending = true;
+            return 0;
+        }
+        if (g_isDirty && MessageBoxW(window,
+            L"保存していない変更があります。変更を破棄して終了しますか？",
+            L"あふｗ キー設定", MB_YESNO | MB_ICONWARNING) != IDYES) {
+            return 0;
+        }
+        DestroyWindow(window);
+        return 0;
+    case WM_DESTROY:
+        if (g_sharedState) InterlockedExchange64(&g_sharedState->window, 0);
+        g_serverStop.store(true);
+        PostQuitMessage(0);
+        return 0;
+    }
+    return DefWindowProcW(window, message, wParam, lParam);
+}
+
+void StopServer() {
+    g_serverStop.store(true);
+    if (g_serverThread.joinable()) g_serverThread.join();
+    if (g_serverSocket != INVALID_SOCKET) {
+        closesocket(g_serverSocket);
+        g_serverSocket = INVALID_SOCKET;
+    }
 }
 
 int RunApplication() {
@@ -728,91 +929,168 @@ int RunApplication() {
         ShowError(L"多重起動を確認するためのWindowsオブジェクトを作成できません。");
         return 1;
     }
-    const bool alreadyRunning = GetLastError() == ERROR_ALREADY_EXISTS;
-    if (alreadyRunning) {
+    if (GetLastError() == ERROR_ALREADY_EXISTS) {
         HANDLE mapping = nullptr;
         for (int attempt = 0; attempt < 50 && !mapping; ++attempt) {
-            mapping = OpenFileMappingW(FILE_MAP_READ, FALSE, kPortMappingName);
+            mapping = OpenFileMappingW(FILE_MAP_READ, FALSE, kApplicationMappingName);
             if (!mapping) Sleep(100);
         }
-        unsigned short existingPort = 0;
-        const bool ready = mapping && WaitForExistingPort(mapping, existingPort);
+        HWND existingWindow = nullptr;
+        const bool ready = mapping && WaitForExistingWindow(mapping, existingWindow);
         if (mapping) CloseHandle(mapping);
-        if (!ready || !OpenBrowser(existingPort)) ShowError(L"起動中の設定画面を開けませんでした。少し待ってから再実行してください。");
+        if (ready) FocusWindow(existingWindow);
+        else ShowError(L"起動中の設定画面を前面にできませんでした。少し待ってから再実行してください。");
         CloseHandle(mutex);
         return ready ? 0 : 1;
     }
 
-    HANDLE mapping = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, sizeof(LONG), kPortMappingName);
+    const HRESULT comResult = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    if (FAILED(comResult)) {
+        ShowError(L"WebView2を初期化するためのCOMを開始できません。");
+        ReleaseMutex(mutex);
+        CloseHandle(mutex);
+        return 1;
+    }
+    if (!CheckWebView2Runtime()) {
+        CoUninitialize();
+        ReleaseMutex(mutex);
+        CloseHandle(mutex);
+        return 1;
+    }
+    if (!PrepareWebView2UserDataPath()) {
+        ShowError(L"WebView2のユーザーデータ保存先を準備できません。");
+        CoUninitialize();
+        ReleaseMutex(mutex);
+        CloseHandle(mutex);
+        return 1;
+    }
+
+    HANDLE mapping = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0,
+        sizeof(SharedApplicationState), kApplicationMappingName);
     if (!mapping) {
-        ShowError(L"ローカルサーバー情報を作成できません。");
+        ShowError(L"設定画面情報を作成できません。");
+        CoUninitialize();
         ReleaseMutex(mutex);
         CloseHandle(mutex);
         return 1;
     }
-    auto* sharedPort = static_cast<volatile LONG*>(MapViewOfFile(mapping, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(LONG)));
-    if (!sharedPort) {
-        ShowError(L"ローカルサーバー情報を初期化できません。");
+    g_sharedState = static_cast<SharedApplicationState*>(MapViewOfFile(mapping, FILE_MAP_ALL_ACCESS,
+        0, 0, sizeof(SharedApplicationState)));
+    if (!g_sharedState) {
+        ShowError(L"設定画面情報を初期化できません。");
         CloseHandle(mapping);
+        CoUninitialize();
         ReleaseMutex(mutex);
         CloseHandle(mutex);
         return 1;
     }
-    InterlockedExchange(const_cast<volatile LONG*>(sharedPort), 0);
+    InterlockedExchange(&g_sharedState->port, 0);
+    InterlockedExchange64(&g_sharedState->window, 0);
 
     WSADATA winsock{};
     if (WSAStartup(MAKEWORD(2, 2), &winsock) != 0) {
         ShowError(L"Windowsソケットを初期化できません。");
-        UnmapViewOfFile(const_cast<LONG*>(sharedPort));
+        UnmapViewOfFile(g_sharedState);
+        g_sharedState = nullptr;
         CloseHandle(mapping);
+        CoUninitialize();
         ReleaseMutex(mutex);
         CloseHandle(mutex);
         return 1;
     }
-    SOCKET server = StartServer(g_serverPort);
-    if (server == INVALID_SOCKET) {
+    g_serverSocket = StartServer(g_serverPort);
+    if (g_serverSocket == INVALID_SOCKET) {
         ShowError(L"ローカルWebサーバーを起動できません。");
         WSACleanup();
-        UnmapViewOfFile(const_cast<LONG*>(sharedPort));
+        UnmapViewOfFile(g_sharedState);
+        g_sharedState = nullptr;
         CloseHandle(mapping);
+        CoUninitialize();
         ReleaseMutex(mutex);
         CloseHandle(mutex);
         return 1;
     }
-    InterlockedExchange(const_cast<volatile LONG*>(sharedPort), g_serverPort);
-    g_lastHeartbeat.store(std::chrono::duration_cast<std::chrono::seconds>(
-        std::chrono::steady_clock::now().time_since_epoch()).count());
-    if (!OpenBrowser(g_serverPort)) {
-        ShowError(L"既定のブラウザーを起動できませんでした。");
-        closesocket(server);
+    InterlockedExchange(&g_sharedState->port, g_serverPort);
+    try {
+        g_serverStop.store(false);
+        g_serverThread = std::thread(ServerLoop);
+    } catch (...) {
+        ShowError(L"ローカルWebサーバーの処理を開始できません。");
+        closesocket(g_serverSocket);
+        g_serverSocket = INVALID_SOCKET;
         WSACleanup();
-        UnmapViewOfFile(const_cast<LONG*>(sharedPort));
+        UnmapViewOfFile(g_sharedState);
+        g_sharedState = nullptr;
         CloseHandle(mapping);
+        CoUninitialize();
         ReleaseMutex(mutex);
         CloseHandle(mutex);
         return 1;
     }
 
-    while (!IsHeartbeatExpired()) {
-        fd_set readSet;
-        FD_ZERO(&readSet);
-        FD_SET(server, &readSet);
-        timeval timeout{1, 0};
-        const int ready = select(0, &readSet, nullptr, nullptr, &timeout);
-        if (ready > 0 && FD_ISSET(server, &readSet)) {
-            SOCKET client = accept(server, nullptr, nullptr);
-            if (client != INVALID_SOCKET) {
-                HandleClient(client);
-                shutdown(client, SD_SEND);
-                closesocket(client);
-            }
-        }
+    HINSTANCE instance = GetModuleHandleW(nullptr);
+    WNDCLASSEXW windowClass{};
+    windowClass.cbSize = sizeof(windowClass);
+    windowClass.hInstance = instance;
+    windowClass.lpfnWndProc = WindowProcedure;
+    windowClass.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+    windowClass.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
+    windowClass.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_WINDOW + 1);
+    windowClass.lpszClassName = kWindowClassName;
+    if (!RegisterClassExW(&windowClass)) {
+        ShowError(L"設定画面のウィンドウを登録できません。");
+        StopServer();
+        WSACleanup();
+        UnmapViewOfFile(g_sharedState);
+        g_sharedState = nullptr;
+        CloseHandle(mapping);
+        CoUninitialize();
+        ReleaseMutex(mutex);
+        CloseHandle(mutex);
+        return 1;
     }
 
-    closesocket(server);
+    g_window = CreateWindowExW(0, kWindowClassName, L"あふｗ キー設定",
+        WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 1400, 900,
+        nullptr, nullptr, instance, nullptr);
+    if (!g_window) {
+        ShowError(L"設定画面のウィンドウを作成できません。");
+        StopServer();
+        WSACleanup();
+        UnregisterClassW(kWindowClassName, instance);
+        UnmapViewOfFile(g_sharedState);
+        g_sharedState = nullptr;
+        CloseHandle(mapping);
+        CoUninitialize();
+        ReleaseMutex(mutex);
+        CloseHandle(mutex);
+        return 1;
+    }
+    InterlockedExchange64(&g_sharedState->window,
+        static_cast<LONG64>(reinterpret_cast<INT_PTR>(g_window)));
+    ShowWindow(g_window, SW_SHOW);
+    UpdateWindow(g_window);
+    InitializeWebView(g_window);
+
+    MSG message{};
+    while (GetMessageW(&message, nullptr, 0, 0) > 0) {
+        TranslateMessage(&message);
+        DispatchMessageW(&message);
+    }
+
+    StopServer();
     WSACleanup();
-    UnmapViewOfFile(const_cast<LONG*>(sharedPort));
+    if (g_webViewController) g_webViewController->Close();
+    g_webView.Reset();
+    g_webViewController.Reset();
+    g_webViewEnvironment.Reset();
+    if (g_sharedState) {
+        UnmapViewOfFile(g_sharedState);
+        g_sharedState = nullptr;
+    }
+    UnregisterClassW(kWindowClassName, instance);
     CloseHandle(mapping);
+    CoUninitialize();
     ReleaseMutex(mutex);
     CloseHandle(mutex);
     return 0;

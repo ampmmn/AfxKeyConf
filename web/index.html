@@ -22,7 +22,7 @@
     <div class="path" id="filePath">AFXW.KEY を確認しています…</div>
   </header>
   <main>
-    <div class="notice">設定の変更は「あふｗ」の再起動後に反映されます。保存前にページを離れると確認が表示されます。</div>
+    <div class="notice">設定の変更は「あふｗ」の再起動後に反映されます。保存前に画面を閉じると確認が表示されます。</div>
     <div class="tabs" role="tablist">
       <button type="button" class="active" data-mode="NORMAL">ファイル管理画面</button>
       <button type="button" data-mode="GVIEW">画像ビュア</button>
@@ -168,6 +168,7 @@
     byId('dirtyLabel').textContent = value ? '未保存の変更があります' : '保存済み';
     byId('save').disabled = !value;
     byId('save').style.opacity = value ? '1' : '.65';
+    if (window.chrome && window.chrome.webview) window.chrome.webview.postMessage(value ? 'dirty' : 'clean');
   }
 
   function currentEntries() {
@@ -508,7 +509,6 @@
     event.preventDefault();
     event.returnValue = '';
   });
-  setInterval(()=>fetch('/api/heartbeat',{method:'POST',cache:'no-store'}).catch(()=>{}),15000);
   loadState().catch(error=>setStatus(`設定を読み込めません: ${error.message}`,true));
 })();
 </script>

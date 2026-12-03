@@ -1,13 +1,15 @@
 # あふｗ キー設定ツール
 
-`afxkconf.exe`を起動すると、ループバック接続専用の一時Webサーバーを起動し、既定のブラウザーで設定画面を開きます。設定ファイルは実行ファイルと同じフォルダーの`AFXW.KEY`です。
+`afxkconf.exe`を起動すると、WebView2を埋め込んだ設定画面とループバック接続専用の一時Webサーバーを起動します。画面を閉じるとサーバーも終了します。設定ファイルは実行ファイルと同じフォルダーの`AFXW.KEY`です。
+
+Windows 11に通常含まれるMicrosoft Edge WebView2 Runtimeが必要です。Runtimeが見つからない場合はダウンロードページを開く案内が表示されます。Runtimeはアプリには同梱しません。
 
 ## ビルド
 
-Visual Studio 2022と「C++によるデスクトップ開発」ワークロードを使用します。Developer PowerShell for VS 2022でリポジトリのルートから次を実行してください。
+Visual Studio 2022と「C++によるデスクトップ開発」ワークロードを使用します。初回ビルド時はNuGetからWebView2 SDKを復元します。Developer PowerShell for VS 2022でリポジトリのルートから次を実行してください。
 
 ```powershell
-MSBuild.exe .\afxwkeyconfigsvr.vcxproj /m /p:Configuration=Release /p:Platform=x64
+MSBuild.exe .\afxwkeyconfigsvr.vcxproj /restore /m /p:Configuration=Release /p:Platform=x64
 ```
 
 生成先は`bin\x64\Release\afxkconf.exe`です。`web\index.html`と`specification.md`はリソースとして実行ファイルに含まれます。
