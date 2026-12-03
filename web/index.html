@@ -1,0 +1,411 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>あふｗ キー設定</title>
+  <style>
+    :root{font-family:"Yu Gothic UI",Meiryo,sans-serif;color:#20242a;background:#f4f6f8;font-size:15px}*{box-sizing:border-box}body{margin:0}header{background:#24364b;color:#fff;padding:18px max(20px,calc((100vw - 1200px)/2))}h1{font-size:23px;margin:0 0 5px}.path{font-size:13px;color:#d4dfeb;overflow-wrap:anywhere}main{max-width:1200px;margin:20px auto;padding:0 18px}.notice{padding:12px 15px;border-radius:6px;background:#fff3cd;color:#654f13;margin-bottom:16px}.tabs{display:flex;gap:6px;border-bottom:1px solid #cbd2d9}.tabs button{border:0;padding:11px 18px;background:transparent;color:#39495b;cursor:pointer;font:inherit}.tabs button.active{background:#fff;border:1px solid #cbd2d9;border-bottom:1px solid #fff;border-radius:6px 6px 0 0;font-weight:700}.panel{background:#fff;border:1px solid #cbd2d9;border-top:0;padding:18px;border-radius:0 0 8px 8px}.toolbar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:15px}.toolbar input{flex:1;min-width:220px}.editor{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:12px;padding:15px;background:#f6f8fa;border:1px solid #e0e5ea;border-radius:6px;margin-bottom:15px}.field{grid-column:span 4;display:flex;flex-direction:column;gap:5px}.field.wide{grid-column:span 8}.field.full{grid-column:1/-1}.field label,.label{font-weight:600;font-size:13px;color:#39495b}input,select,textarea,button{font:inherit}input[type=text],select,textarea{width:100%;padding:8px 9px;border:1px solid #b9c3ce;border-radius:4px;background:#fff}textarea{min-height:60px;resize:vertical}.key-line{display:flex;gap:8px}.modifiers{display:flex;gap:14px;align-items:center;flex-wrap:wrap;padding:6px 0}.modifiers label{font-weight:400}.capture.active{background:#fff3cd}.primary{background:#2563a6!important;color:#fff!important;border-color:#2563a6!important}.danger{color:#a52a2a}.button{padding:8px 12px;border:1px solid #aeb9c4;border-radius:4px;background:#fff;cursor:pointer}.button:hover{filter:brightness(.96)}.actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.list-wrap{overflow:auto}table{width:100%;border-collapse:collapse;min-width:700px}th,td{text-align:left;padding:10px 9px;border-bottom:1px solid #e3e7eb;vertical-align:top}th{font-size:13px;color:#42536a;background:#f7f9fb}td code{overflow-wrap:anywhere;white-space:pre-wrap}.row-buttons{display:flex;gap:6px}.row-buttons .button{padding:5px 8px;font-size:13px}.muted{color:#687582;font-size:13px}.status{min-height:22px;margin-top:12px;color:#315b36}.status.error{color:#a52a2a}.empty{padding:24px;text-align:center;color:#687582}.footer{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-top:16px}.small{font-size:12px}.hidden{display:none!important}@media(max-width:700px){main{margin:12px auto;padding:0 10px}.panel{padding:12px}.field,.field.wide{grid-column:1/-1}.tabs button{padding:10px 12px}.toolbar{align-items:stretch}}
+  </style>
+</head>
+<body>
+  <header>
+    <h1>あふｗ キー設定</h1>
+    <div class="path" id="filePath">AFXW.KEY を確認しています…</div>
+  </header>
+  <main>
+    <div class="notice">設定の変更は「あふｗ」の再起動後に反映されます。保存前にページを離れると確認が表示されます。</div>
+    <div class="tabs" role="tablist">
+      <button type="button" class="active" data-mode="NORMAL">ファイル管理画面</button>
+      <button type="button" data-mode="GVIEW">画像ビュア</button>
+      <button type="button" data-mode="TVIEW">テキストビュア</button>
+    </div>
+    <section class="panel">
+      <div class="toolbar">
+        <input id="search" type="text" placeholder="キー、機能、コマンドを絞り込み">
+        <span class="muted" id="entryCount"></span>
+      </div>
+      <div class="editor">
+        <div class="field wide">
+          <span class="label">割り当て元のキー</span>
+          <div class="key-line">
+            <select id="sourceKey" aria-label="割り当て元のキー"></select>
+            <button type="button" class="button capture" id="capture">キー入力</button>
+          </div>
+          <div class="modifiers">
+            <label><input type="checkbox" id="modShift"> Shift</label>
+            <label><input type="checkbox" id="modCtrl"> Ctrl</label>
+            <label><input type="checkbox" id="modAlt"> Alt</label>
+            <span class="muted">入力取得できないキーは一覧から選べます。</span>
+          </div>
+        </div>
+        <div class="field">
+          <label for="kind">割り当ての種類</label>
+          <select id="kind"><option value="swap">機能キー</option><option value="command">コマンドライン</option></select>
+        </div>
+        <div class="field full" id="functionField">
+          <label for="functionSearch">割り当てる機能（キーワードで絞り込み）</label>
+          <input id="functionSearch" type="text" placeholder="機能名やキー名を入力">
+          <select id="functionChoice" size="6" aria-label="割り当てる機能"></select>
+        </div>
+        <div class="field full hidden" id="commandField">
+          <label for="commandValue">コマンドライン</label>
+          <textarea id="commandValue" placeholder="例: notepad &quot;$P\$F&quot;"></textarea>
+          <span class="muted">選択した入力キーの4桁コードは保存時に付加されます。コマンド割り当てはファイル管理画面のみ有効です。</span>
+        </div>
+        <div class="field full actions">
+          <button type="button" class="button primary" id="assign">割り当てを追加・更新</button>
+          <button type="button" class="button" id="cancelEdit">編集を取り消す</button>
+        </div>
+      </div>
+      <div class="list-wrap">
+        <table>
+          <thead><tr><th>割り当て元のキー</th><th>割り当て内容</th><th>操作</th></tr></thead>
+          <tbody id="entries"></tbody>
+        </table>
+        <div id="empty" class="empty hidden">この画面にはカスタム割り当てがありません。あふｗの標準動作が使用されます。</div>
+      </div>
+      <div class="footer">
+        <div class="actions">
+          <button type="button" class="button danger" id="resetMode">この画面の割り当てをすべて削除</button>
+          <button type="button" class="button danger" id="resetAll">全設定を初期状態にする（ファイル削除）</button>
+        </div>
+        <div class="actions">
+          <span class="muted" id="dirtyLabel"></span>
+          <button type="button" class="button primary" id="save">保存</button>
+        </div>
+      </div>
+      <div id="status" class="status" role="status"></div>
+    </section>
+  </main>
+<script>
+(() => {
+  'use strict';
+  const modes = ['NORMAL', 'GVIEW', 'TVIEW'];
+  const modeNames = {NORMAL:'ファイル管理画面', GVIEW:'画像ビュア', TVIEW:'テキストビュア'};
+  const state = {mode:'NORMAL', entries:{NORMAL:[], GVIEW:[], TVIEW:[]}, catalog:{NORMAL:[], GVIEW:[], TVIEW:[]}, version:'', dirty:false, deleteOnSave:false, capturing:false};
+  const byId = id => document.getElementById(id);
+  const modifierChecks = [['modShift',1], ['modCtrl',2], ['modAlt',4]];
+  const keyNames = new Map();
+  let captureHandler = null;
+
+  function setStatus(message, error=false) {
+    const node = byId('status');
+    node.textContent = message;
+    node.classList.toggle('error', error);
+  }
+
+  function escapeHtml(value) {
+    return String(value).replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
+  }
+
+  function keyLabel(code) {
+    const text = String(code).padStart(4,'0');
+    const modifier = Number(text[0]);
+    const keyCode = Number(text.slice(1));
+    const prefixes = [];
+    if (modifier & 1) prefixes.push('Shift');
+    if (modifier & 2) prefixes.push('Ctrl');
+    if (modifier & 4) prefixes.push('Alt');
+    const base = keyNames.get(keyCode) || `VK ${String(keyCode).padStart(3,'0')}`;
+    return `${prefixes.length ? prefixes.join('+')+'+' : ''}${base}`;
+  }
+
+  function setDirty(value=true) {
+    state.dirty = value;
+    byId('dirtyLabel').textContent = value ? '未保存の変更があります' : '保存済み';
+    byId('save').disabled = !value;
+    byId('save').style.opacity = value ? '1' : '.65';
+  }
+
+  function currentEntries() {
+    return state.entries[state.mode];
+  }
+
+  function readSourceCode() {
+    let modifiers = 0;
+    for (const [id, bit] of modifierChecks) if (byId(id).checked) modifiers |= bit;
+    return String(modifiers * 1000 + Number(byId('sourceKey').value)).padStart(4,'0');
+  }
+
+  function writeSourceCode(code) {
+    const value = String(code).padStart(4,'0');
+    const modifier = Number(value[0]);
+    byId('sourceKey').value = String(Number(value.slice(1)));
+    for (const [id, bit] of modifierChecks) byId(id).checked = !!(modifier & bit);
+  }
+
+  function renderSourceKeys() {
+    const select = byId('sourceKey');
+    const selected = select.value;
+    const names = new Map(keyNames);
+    const allCodes = new Set();
+    for (const mode of modes) for (const item of state.catalog[mode]) allCodes.add(Number(item.code.slice(1)));
+    const common = [[8,'BS'],[9,'TAB（使用不可）'],[13,'ENT'],[27,'ESC'],[32,'SPC'],[33,'P_UP'],[34,'P_DN'],[35,'END'],[36,'HOME'],[37,'←'],[38,'↑'],[39,'→'],[40,'↓'],[45,'INS'],[46,'DEL'],[112,'F1'],[113,'F2'],[114,'F3'],[115,'F4'],[116,'F5'],[117,'F6'],[118,'F7'],[119,'F8'],[120,'F9'],[121,'F10'],[122,'F11'],[123,'F12']];
+    for (const [code,name] of common) names.set(code,name);
+    for (let code=48; code<=57; code++) names.set(code,String.fromCharCode(code));
+    for (let code=65; code<=90; code++) names.set(code,String.fromCharCode(code));
+    for (let code=96; code<=105; code++) names.set(code,`TEN ${code-96}`);
+    for (const item of state.catalog[state.mode]) {
+      const base = Number(item.code.slice(1));
+      allCodes.add(base);
+      if (!names.has(base)) names.set(base,item.key.trim());
+    }
+    for (let code=0; code<=255; code++) allCodes.add(code);
+    keyNames.clear();
+    for (const [code,name] of names) keyNames.set(code,name);
+    select.innerHTML = [...allCodes].sort((a,b)=>a-b).map(code=>`<option value="${code}">${escapeHtml(names.get(code) || `VK ${String(code).padStart(3,'0')}`)}${code===9?' — 設定不可':''}</option>`).join('');
+    if (selected) select.value = selected;
+  }
+
+  function renderFunctions() {
+    const needle = byId('functionSearch').value.trim().toLocaleLowerCase();
+    const items = state.catalog[state.mode]
+      .filter(item => `${item.key} ${item.description}`.toLocaleLowerCase().includes(needle))
+      .sort((left,right)=>left.description.localeCompare(right.description,'ja') || left.key.localeCompare(right.key,'ja'));
+    byId('functionChoice').innerHTML = items.map(item=>`<option value="${escapeHtml(item.code)}">${escapeHtml(item.description)} — 標準キー: ${escapeHtml(item.key.trim())}</option>`).join('');
+    if (!items.length) byId('functionChoice').innerHTML = '<option value="">該当する機能がありません</option>';
+  }
+
+  function functionText(entry) {
+    if (entry.kind === 'command') return `コマンドラインの割り当て（${entry.value}）`;
+    const match = state.catalog[state.mode].find(item=>item.code===entry.value);
+    return match ? `${match.description} — 標準キー: ${match.key.trim()}` : '標準一覧にない機能キー';
+  }
+
+  function renderEntries() {
+    const query = byId('search').value.trim().toLocaleLowerCase();
+    const rows = currentEntries().filter(entry=>`${keyLabel(entry.input)} ${functionText(entry)}`.toLocaleLowerCase().includes(query));
+    byId('entryCount').textContent = `${currentEntries().length} 件`;
+    byId('entries').innerHTML = rows.map(entry=>`<tr><td>${escapeHtml(keyLabel(entry.input))}</td><td>${escapeHtml(functionText(entry))}</td><td><div class="row-buttons"><button type="button" class="button" data-edit="${escapeHtml(entry.input)}">編集</button><button type="button" class="button danger" data-remove="${escapeHtml(entry.input)}">デフォルトに戻す</button></div></td></tr>`).join('');
+    byId('empty').classList.toggle('hidden', currentEntries().length !== 0);
+    byId('entries').classList.toggle('hidden', rows.length === 0);
+  }
+
+  function renderMode() {
+    document.querySelectorAll('.tabs button').forEach(button=>button.classList.toggle('active',button.dataset.mode===state.mode));
+    byId('kind').value = 'swap';
+    byId('kind').disabled = state.mode !== 'NORMAL';
+    byId('functionField').classList.remove('hidden');
+    byId('commandField').classList.add('hidden');
+    renderSourceKeys();
+    renderFunctions();
+    renderEntries();
+    refreshSelectedMapping(false);
+  }
+
+  function refreshSelectedMapping(showStatus=true) {
+    const input = readSourceCode();
+    const entry = currentEntries().find(item=>item.input===input);
+    const choice = byId('functionChoice');
+    byId('functionSearch').value = '';
+    renderFunctions();
+    byId('assign').textContent = entry ? '割り当てを更新' : '割り当てを追加・更新';
+
+    if (entry) {
+      byId('kind').value = entry.kind;
+      byId('kind').dispatchEvent(new Event('change'));
+      if (entry.kind === 'command') {
+        byId('commandValue').value = entry.value;
+        const defaultFunction = state.catalog[state.mode].find(item=>item.code===input);
+        choice.value = defaultFunction ? defaultFunction.code : '';
+      } else {
+        byId('commandValue').value = '';
+        if (![...choice.options].some(option=>option.value===entry.value)) {
+          const option = document.createElement('option');
+          option.value = entry.value;
+          option.textContent = '標準一覧にない機能キー';
+          choice.add(option);
+        }
+        choice.value = entry.value;
+      }
+      if (showStatus) setStatus(`${keyLabel(input)}に設定済みの割り当てを読み込みました。`);
+      return;
+    }
+
+    byId('kind').value = 'swap';
+    byId('kind').dispatchEvent(new Event('change'));
+    byId('commandValue').value = '';
+    const defaultFunction = state.catalog[state.mode].find(item=>item.code===input);
+    choice.value = defaultFunction ? defaultFunction.code : '';
+    if (showStatus) {
+      if (defaultFunction) {
+        setStatus(`${keyLabel(input)}にカスタム割り当てはありません。標準機能「${defaultFunction.description}」を表示しています。`);
+      } else {
+        setStatus(`${keyLabel(input)}にカスタム割り当てはありません。`);
+      }
+    }
+  }
+
+  function editEntry(input) {
+    writeSourceCode(input);
+    refreshSelectedMapping();
+    window.scrollTo({top:0,behavior:'smooth'});
+  }
+
+  function getAction() {
+    const kind = byId('kind').value;
+    if (kind === 'command') {
+      const value = byId('commandValue').value;
+      if (state.mode !== 'NORMAL') throw new Error('コマンド割り当てはファイル管理画面のみ使用できます。');
+      if (!value.trim() || /[\r\n]/.test(value)) throw new Error('コマンドラインを1行で入力してください。');
+      return {kind, value};
+    }
+    const value = byId('functionChoice').value;
+    if (!/^\d{4}$/.test(value)) throw new Error('割り当てる機能を選択してください。');
+    return {kind, value};
+  }
+
+  function assignEntry() {
+    try {
+      const input = readSourceCode();
+      if (Number(input.slice(1)) === 9) throw new Error('TABキーはAFXW.KEYで使用できません。');
+      const action = getAction();
+      const entries = currentEntries();
+      const previousIndex = entries.findIndex(item=>item.input===input);
+      if (previousIndex >= 0) entries.splice(previousIndex,1);
+      entries.push({input, ...action});
+      entries.sort((a,b)=>Number(a.input)-Number(b.input));
+      state.deleteOnSave = false;
+      setDirty();
+      renderEntries();
+      refreshSelectedMapping(false);
+      setStatus('割り当てを画面に反映しました。保存ボタンを押すとファイルへ書き込みます。');
+    } catch (error) {
+      setStatus(error.message, true);
+    }
+  }
+
+  async function loadState() {
+    const response = await fetch('/api/state', {cache:'no-store'});
+    if (!response.ok) throw new Error(await response.text());
+    const data = await response.json();
+    state.entries = data.entries;
+    state.catalog = data.catalog;
+    state.version = data.version;
+    byId('filePath').textContent = data.filePath;
+    setDirty(false);
+    renderMode();
+  }
+
+  async function saveState() {
+    const params = new URLSearchParams();
+    params.set('version', state.version);
+    params.set('deleteFile', state.deleteOnSave ? '1' : '0');
+    const all = modes.flatMap(mode=>state.entries[mode].map(entry=>({mode,...entry})));
+    params.set('count', String(all.length));
+    all.forEach((entry,index)=>{
+      params.set(`mode_${index}`, entry.mode);
+      params.set(`input_${index}`, entry.input);
+      params.set(`kind_${index}`, entry.kind);
+      params.set(`value_${index}`, entry.value);
+    });
+    const response = await fetch('/api/save', {method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded;charset=UTF-8'},body:params});
+    if (response.status === 409) throw new Error('AFXW.KEYが別の操作で変更されています。ページを再読み込みして内容を確認してください。');
+    if (!response.ok) throw new Error(await response.text());
+    const data = await response.json();
+    state.version = data.version;
+    state.deleteOnSave = false;
+    setDirty(false);
+    setStatus(data.deleted ? 'AFXW.KEYを削除しました。あふｗの標準設定に戻ります。' : 'AFXW.KEYを保存しました。あふｗを再起動すると反映されます。');
+  }
+
+  function beginCapture() {
+    if (state.capturing) return;
+    state.capturing = true;
+    byId('capture').classList.add('active');
+    byId('capture').textContent = 'キーを押してください（Escで中止）';
+    setStatus('取得したいキーを押してください。ブラウザーが処理するキーは選択方式をお使いください。');
+    captureHandler = event => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        endCapture();
+        setStatus('キー入力を取り消しました。');
+        return;
+      }
+      const code = event.keyCode || event.which;
+      if (!code || code === 9 || [16,17,18,91,92].includes(code)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      byId('sourceKey').value = String(code);
+      byId('modShift').checked = event.shiftKey;
+      byId('modCtrl').checked = event.ctrlKey;
+      byId('modAlt').checked = event.altKey;
+      endCapture();
+      refreshSelectedMapping(false);
+      setStatus(`キー ${keyLabel(readSourceCode())} を取得しました。`);
+    };
+    window.addEventListener('keydown',captureHandler,true);
+  }
+
+  function endCapture() {
+    if (captureHandler) window.removeEventListener('keydown',captureHandler,true);
+    captureHandler = null;
+    state.capturing = false;
+    byId('capture').classList.remove('active');
+    byId('capture').textContent = 'キー入力';
+  }
+
+  document.querySelectorAll('.tabs button').forEach(button=>button.addEventListener('click',()=>{
+    state.mode = button.dataset.mode;
+    byId('search').value = '';
+    byId('functionSearch').value = '';
+    renderMode();
+  }));
+  byId('kind').addEventListener('change',()=>{
+    const command = byId('kind').value === 'command';
+    byId('functionField').classList.toggle('hidden',command);
+    byId('commandField').classList.toggle('hidden',!command);
+  });
+  byId('functionSearch').addEventListener('input',renderFunctions);
+  byId('search').addEventListener('input',renderEntries);
+  byId('sourceKey').addEventListener('change',()=>refreshSelectedMapping());
+  for (const [id] of modifierChecks) byId(id).addEventListener('change',()=>refreshSelectedMapping());
+  byId('capture').addEventListener('click',beginCapture);
+  byId('assign').addEventListener('click',assignEntry);
+  byId('cancelEdit').addEventListener('click',()=>refreshSelectedMapping());
+  byId('entries').addEventListener('click',event=>{
+    const edit = event.target.closest('[data-edit]');
+    const remove = event.target.closest('[data-remove]');
+    if (edit) editEntry(edit.dataset.edit);
+    if (remove) {
+      state.entries[state.mode] = currentEntries().filter(item=>item.input!==remove.dataset.remove);
+      setDirty();
+      renderEntries();
+      refreshSelectedMapping(false);
+      setStatus('割り当てを削除しました。保存すると標準動作に戻ります。');
+    }
+  });
+  byId('resetMode').addEventListener('click',()=>{
+    if (!currentEntries().length || !confirm(`${modeNames[state.mode]}の割り当てをすべて削除しますか？`)) return;
+    state.entries[state.mode] = [];
+    state.deleteOnSave = false;
+    setDirty();
+    renderEntries();
+    refreshSelectedMapping(false);
+    setStatus('この画面の割り当てを削除しました。保存すると反映されます。');
+  });
+  byId('resetAll').addEventListener('click',()=>{
+    if (!confirm('全設定を初期状態にします。保存するとAFXW.KEYファイル自体を削除します。続行しますか？')) return;
+    state.entries = {NORMAL:[], GVIEW:[], TVIEW:[]};
+    state.deleteOnSave = true;
+    setDirty();
+    renderEntries();
+    refreshSelectedMapping(false);
+    setStatus('全設定を削除する準備ができました。保存ボタンでAFXW.KEYを削除します。');
+  });
+  byId('save').addEventListener('click',async()=>{
+    try { await saveState(); }
+    catch (error) { setStatus(error.message, true); }
+  });
+  window.addEventListener('beforeunload',event=>{
+    if (!state.dirty) return;
+    event.preventDefault();
+    event.returnValue = '';
+  });
+  setInterval(()=>fetch('/api/heartbeat',{method:'POST',cache:'no-store'}).catch(()=>{}),15000);
+  loadState().catch(error=>setStatus(`設定を読み込めません: ${error.message}`,true));
+})();
+</script>
+</body>
+</html>
