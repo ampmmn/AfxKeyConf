@@ -336,10 +336,20 @@ bool IsFunctionKeyVirtualCode(std::string_view encoded) {
     return keyCode >= 112 && keyCode <= 123;
 }
 
+bool IsNumpadFunctionVirtualCode(std::string_view encoded) {
+    if (!IsFourDigits(encoded)) return false;
+    const int keyCode = (encoded[1] - '0') * 100 + (encoded[2] - '0') * 10 + (encoded[3] - '0');
+    return keyCode >= 97 && keyCode <= 105;
+}
+
 bool IsValidInputVirtualCode(std::string_view encoded, std::string_view mode, std::string& error) {
     if (!IsValidVirtualCode(encoded)) return false;
     if (mode == "NORMAL" && IsFunctionKeyVirtualCode(encoded)) {
         error = "ファイル管理画面のF1～F12割り当ては、あふｗ本体の設定画面で行ってください。";
+        return false;
+    }
+    if (mode == "NORMAL" && IsNumpadFunctionVirtualCode(encoded)) {
+        error = "ファイル管理画面のテンキー1～9割り当ては、あふｗ本体の設定画面で行ってください。";
         return false;
     }
     return true;

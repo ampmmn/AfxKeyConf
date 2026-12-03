@@ -115,6 +115,13 @@
   const byId = id => document.getElementById(id);
   const modifierChecks = [['modShift',1], ['modCtrl',2], ['modAlt',4]];
   const isFunctionKeyCode = code => code >= 112 && code <= 123;
+  const isNumpadFunctionKeyCode = code => code >= 97 && code <= 105;
+  const isUnavailableNormalSourceKeyCode = code => isFunctionKeyCode(code) || isNumpadFunctionKeyCode(code);
+  const mainConfigTargetCodes = [
+    ...[0,1,2].flatMap(modifier=>Array.from({length:12},(_,index)=>String(modifier*1000+112+index).padStart(4,'0'))),
+    ...Array.from({length:9},(_,index)=>String(97+index).padStart(4,'0'))
+  ];
+  const mainConfigTargetCodeSet = new Set(mainConfigTargetCodes);
   const keyNames = new Map();
   let captureHandler = null;
 
@@ -199,17 +206,27 @@
     for (let code=0; code<=255; code++) allCodes.add(code);
     keyNames.clear();
     for (const [code,name] of names) keyNames.set(code,name);
-    select.innerHTML = [...allCodes].sort((a,b)=>a-b).map(code=>`<option value="${code}">${escapeHtml(names.get(code) || `キーコード ${String(code).padStart(3,'0')}`)}${code===9?' — 設定不可':state.mode==='NORMAL'&&isFunctionKeyCode(code)?' — ファイル管理画面では設定不可':''}</option>`).join('');
+    select.innerHTML = [...allCodes].sort((a,b)=>a-b).map(code=>`<option value="${code}">${escapeHtml(names.get(code) || `キーコード ${String(code).padStart(3,'0')}`)}${code===9?' — 設定不可':state.mode==='NORMAL'&&isUnavailableNormalSourceKeyCode(code)?' — ファイル管理画面では設定不可':''}</option>`).join('');
     if (selected) select.value = selected;
   }
 
   function renderFunctions() {
     const needle = byId('functionSearch').value.trim().toLocaleLowerCase();
-    const items = state.catalog[state.mode]
+    const nativeTargets = mainConfigTargetCodes.map(code=>({code,key:keyLabel(code),description:`${keyLabel(code)}（あふｗ本体設定の機能）`,mainConfigTarget:true}));
+    const items = [
+      ...state.catalog[state.mode].filter(item=>!mainConfigTargetCodeSet.has(item.code)),
+      ...nativeTargets
+    ]
       .filter(item => `${item.key} ${keyLabel(item.code)} ${item.description}`.toLocaleLowerCase().includes(needle))
       .sort((left,right)=>left.description.localeCompare(right.description,'ja') || left.key.localeCompare(right.key,'ja'));
-    byId('functionChoice').innerHTML = items.map(item=>`<option value="${escapeHtml(item.code)}">${escapeHtml(item.description)} — 標準キー: ${escapeHtml(keyLabel(item.code))}</option>`).join('');
+    byId('functionChoice').innerHTML = items.map(item=>`<option value="${escapeHtml(item.code)}">${escapeHtml(item.mainConfigTarget?item.description:`${item.description} — 標準キー: ${keyLabel(item.code)}`)}</option>`).join('');
     if (!items.length) byId('functionChoice').innerHTML = '<option value="">該当する機能がありません</option>';
+  }
+
+  function functionTargetText(code) {
+    if (mainConfigTargetCodeSet.has(String(code))) return `${keyLabel(code)}（あふｗ本体設定の機能）`;
+    const match = state.catalog[state.mode].find(item=>item.code===code);
+    return match ? `${match.description} — 標準キー: ${keyLabel(match.code)}` : `標準一覧にない機能キー（${keyLabel(code)}）`;
   }
 
   function renderKeyboard() {
@@ -225,8 +242,7 @@
       if (entry?.kind === 'command') {
         description += `カスタム割り当て: コマンドライン\n${entry.value}`;
       } else if (entry) {
-        const target = state.catalog[state.mode].find(candidate=>candidate.code===entry.value);
-        description += `カスタム割り当て: ${target ? target.description : `標準一覧にない機能キー（${keyLabel(entry.value)}）`}`;
+        description += `カスタム割り当て: ${functionTargetText(entry.value)}`;
       } else if (standard) {
         description += `標準機能: ${standard.description}`;
       } else {
@@ -234,6 +250,7 @@
       }
       if (item.code === 9) description += '\nTABキーはこのツールでは設定できません';
       if (state.mode === 'NORMAL' && isFunctionKeyCode(item.code)) description += '\nファイル管理画面ではF1～F12の機能割り当てを設定できません';
+      if (state.mode === 'NORMAL' && isNumpadFunctionKeyCode(item.code)) description += '\nファイル管理画面ではテンキー1～9の機能割り当てを設定できません';
       const stateLabel = entry ? '個別' : standard ? '標準' : '';
       const ariaLabel = `${item.label}。${description.replaceAll('\n','。')}`;
       return `<button type="button" class="keyboard-key ${item.extra}" style="flex:${item.width}" data-key-code="${item.code}" data-state="${stateName}"${input===selected?' data-selected="true"':''} title="${escapeHtml(description)}" aria-label="${escapeHtml(ariaLabel)}"><span class="key-name">${escapeHtml(item.label)}</span>${stateLabel?`<span class="key-state">${stateLabel}</span>`:''}</button>`;
@@ -243,8 +260,7 @@
 
   function functionText(entry) {
     if (entry.kind === 'command') return `コマンドラインの割り当て（${entry.value}）`;
-    const match = state.catalog[state.mode].find(item=>item.code===entry.value);
-    return match ? `${match.description} — 標準キー: ${keyLabel(match.code)}` : '標準一覧にない機能キー';
+    return functionTargetText(entry.value);
   }
 
   function renderEntries() {
@@ -338,6 +354,7 @@
       const sourceKeyCode = Number(input.slice(1));
       if (sourceKeyCode === 9) throw new Error('TABキーはAFXW.KEYで使用できません。');
       if (state.mode === 'NORMAL' && isFunctionKeyCode(sourceKeyCode)) throw new Error('ファイル管理画面のF1～F12割り当ては、あふｗ本体の設定画面で行ってください。');
+      if (state.mode === 'NORMAL' && isNumpadFunctionKeyCode(sourceKeyCode)) throw new Error('ファイル管理画面のテンキー1～9割り当ては、あふｗ本体の設定画面で行ってください。');
       const action = getAction();
       const entries = currentEntries();
       const previousIndex = entries.findIndex(item=>item.input===input);
@@ -402,7 +419,7 @@
         return;
       }
       const code = event.keyCode || event.which;
-      if (!code || code === 9 || (state.mode === 'NORMAL' && isFunctionKeyCode(code)) || [16,17,18,91,92].includes(code)) return;
+      if (!code || code === 9 || (state.mode === 'NORMAL' && isUnavailableNormalSourceKeyCode(code)) || [16,17,18,91,92].includes(code)) return;
       event.preventDefault();
       event.stopPropagation();
       byId('sourceKey').value = String(code);
