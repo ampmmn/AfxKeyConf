@@ -92,9 +92,15 @@
   <ItemGroup>
     <ResourceCompile Include="src\resources.rc" />
   </ItemGroup>
+  <ItemGroup>
+    <None Include="specification.md" />
+    <None Include="web\index.html" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="src\resource.h" />
+  </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">
-    <Import Project="$(PkgMicrosoft_Web_WebView2)\build\native\Microsoft.Web.WebView2.targets"
-      Condition="Exists('$(PkgMicrosoft_Web_WebView2)\build\native\Microsoft.Web.WebView2.targets')" />
+    <Import Project="$(PkgMicrosoft_Web_WebView2)\build\native\Microsoft.Web.WebView2.targets" Condition="Exists('$(PkgMicrosoft_Web_WebView2)\build\native\Microsoft.Web.WebView2.targets')" />
   </ImportGroup>
 </Project>

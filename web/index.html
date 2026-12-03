@@ -111,7 +111,7 @@
   'use strict';
   const modes = ['NORMAL', 'GVIEW', 'TVIEW'];
   const modeNames = {NORMAL:'ファイル管理画面', GVIEW:'画像ビュア', TVIEW:'テキストビュア'};
-  const state = {mode:'NORMAL', entries:{NORMAL:[], GVIEW:[], TVIEW:[]}, catalog:{NORMAL:[], GVIEW:[], TVIEW:[]}, version:'', dirty:false, deleteOnSave:false, capturing:false};
+  const state = {mode:'NORMAL', entries:{NORMAL:[], GVIEW:[], TVIEW:[]}, catalog:{NORMAL:[], GVIEW:[], TVIEW:[]}, version:'', dirty:false, deleteOnSave:false, capturing:false, keyboardSelection:null};
   const byId = id => document.getElementById(id);
   const modifierChecks = [['modShift',1], ['modCtrl',2], ['modAlt',4]];
   const isFunctionKeyCode = code => code >= 112 && code <= 123;
@@ -232,7 +232,7 @@
 
   function renderKeyboard() {
     const modifier = Number(byId('keyboardModifier').value);
-    const selected = readSourceCode();
+    const selected = state.keyboardSelection;
     byId('keyboard').innerHTML = keyboardRows.map(row=>`<div class="keyboard-row">${row.map(item=>{
       if (item.gap) return `<span class="keyboard-spacer" aria-hidden="true" style="flex:${item.gap}"></span>`;
       const input = String(modifier * 1000 + item.code).padStart(4,'0');
@@ -281,6 +281,7 @@
     byId('functionField').classList.remove('hidden');
     byId('commandField').classList.add('hidden');
     renderSourceKeys();
+    state.keyboardSelection = readSourceCode();
     renderFunctions();
     renderEntries();
     refreshSelectedMapping(false);
@@ -331,6 +332,7 @@
 
   function editEntry(input) {
     writeSourceCode(input);
+    state.keyboardSelection = input;
     refreshSelectedMapping();
     renderKeyboard();
     window.scrollTo({top:0,behavior:'smooth'});
@@ -427,6 +429,7 @@
       byId('modShift').checked = event.shiftKey;
       byId('modCtrl').checked = event.ctrlKey;
       byId('modAlt').checked = event.altKey;
+      state.keyboardSelection = readSourceCode();
       endCapture();
       refreshSelectedMapping(false);
       renderKeyboard();
@@ -462,14 +465,20 @@
     if (!key) return;
     const input = String(Number(byId('keyboardModifier').value) * 1000 + Number(key.dataset.keyCode)).padStart(4,'0');
     writeSourceCode(input);
+    state.keyboardSelection = input;
     refreshSelectedMapping();
     renderKeyboard();
   });
-  byId('sourceKey').addEventListener('change',()=>{refreshSelectedMapping();renderKeyboard();});
-  for (const [id] of modifierChecks) byId(id).addEventListener('change',()=>{refreshSelectedMapping();renderKeyboard();});
+  byId('sourceKey').addEventListener('change',()=>{state.keyboardSelection=readSourceCode();refreshSelectedMapping();renderKeyboard();});
+  for (const [id] of modifierChecks) byId(id).addEventListener('change',()=>{state.keyboardSelection=readSourceCode();refreshSelectedMapping();renderKeyboard();});
   byId('capture').addEventListener('click',beginCapture);
   byId('assign').addEventListener('click',assignEntry);
-  byId('cancelEdit').addEventListener('click',()=>refreshSelectedMapping());
+  byId('cancelEdit').addEventListener('click',()=>{
+    refreshSelectedMapping();
+    byId('functionChoice').selectedIndex = -1;
+    state.keyboardSelection = null;
+    renderKeyboard();
+  });
   byId('entries').addEventListener('click',event=>{
     const edit = event.target.closest('[data-edit]');
     const remove = event.target.closest('[data-remove]');
