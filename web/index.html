@@ -15,6 +15,9 @@
   <style>
     .keyboard-key .key-name{overflow:visible;text-overflow:clip;white-space:normal;overflow-wrap:anywhere;font-size:10px;line-height:1.05}
   </style>
+  <style>
+    .list-header{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:8px}.list-header h2{font-size:17px;margin:0}.list-toolbar{margin-bottom:10px}
+  </style>
 </head>
 <body>
   <header>
@@ -29,10 +32,6 @@
       <button type="button" data-mode="TVIEW">テキストビュア</button>
     </div>
     <section class="panel">
-      <div class="toolbar">
-        <input id="search" type="text" placeholder="キー、機能、コマンドを絞り込み">
-        <span class="muted" id="entryCount"></span>
-      </div>
       <div class="config-workspace">
         <div class="editor">
           <div class="field wide">
@@ -87,6 +86,13 @@
         </div>
       </div>
       <div class="list-wrap">
+        <div class="list-header">
+          <h2>割り当て一覧</h2>
+          <span class="muted" id="entryCount" aria-live="polite"></span>
+        </div>
+        <div class="toolbar list-toolbar">
+          <input id="search" type="text" aria-label="割り当て一覧を検索" placeholder="キー、機能、コマンドを絞り込み">
+        </div>
         <table>
           <thead><tr><th>割り当て元のキー</th><th>割り当て内容</th><th>操作</th></tr></thead>
           <tbody id="entries"></tbody>
@@ -266,10 +272,16 @@
 
   function renderEntries() {
     const query = byId('search').value.trim().toLocaleLowerCase();
-    const rows = currentEntries().filter(entry=>`${keyLabel(entry.input)} ${functionText(entry)}`.toLocaleLowerCase().includes(query));
-    byId('entryCount').textContent = `${currentEntries().length} 件`;
+    const entries = currentEntries();
+    const rows = entries.filter(entry=>`${keyLabel(entry.input)} ${functionText(entry)}`.toLocaleLowerCase().includes(query));
+    byId('entryCount').textContent = query
+      ? `検索結果: ${rows.length} 件 / 登録済み: ${entries.length} 件`
+      : `登録済みのカスタム割り当て: ${entries.length} 件`;
     byId('entries').innerHTML = rows.map(entry=>`<tr><td>${escapeHtml(keyLabel(entry.input))}</td><td>${escapeHtml(functionText(entry))}</td><td><div class="row-buttons"><button type="button" class="button" data-edit="${escapeHtml(entry.input)}">編集</button><button type="button" class="button danger" data-remove="${escapeHtml(entry.input)}">デフォルトに戻す</button></div></td></tr>`).join('');
-    byId('empty').classList.toggle('hidden', currentEntries().length !== 0);
+    byId('empty').textContent = entries.length > 0 && query
+      ? '検索条件に一致する割り当てがありません。'
+      : 'この画面にはカスタム割り当てがありません。あふｗの標準動作が使用されます。';
+    byId('empty').classList.toggle('hidden', rows.length !== 0);
     byId('entries').classList.toggle('hidden', rows.length === 0);
     renderKeyboard();
   }
