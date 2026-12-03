@@ -11,6 +11,7 @@
 #include <atomic>
 #include <cctype>
 #include <chrono>
+#include <climits>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -31,7 +32,9 @@ constexpr unsigned long kMaximumRequestBytes = 1024 * 1024;
 constexpr wchar_t kMutexName[] = L"Global\\AfxKeyConfigServer.Instance.v1";
 constexpr wchar_t kApplicationMappingName[] = L"Local\\AfxKeyConfigServer.Window.v1";
 constexpr wchar_t kWindowClassName[] = L"AfxKeyConfigServerWindow.v1";
+constexpr wchar_t kAfxwWindowClassName[] = L"TAfxWForm";
 constexpr UINT kDirtyStateMessage = WM_APP + 1;
+constexpr DWORD kAfxwShutdownTimeoutMilliseconds = 30000;
 
 struct SharedApplicationState {
     volatile LONG port;
@@ -81,6 +84,8 @@ std::wstring g_webViewUserDataPath;
 bool g_isDirty = false;
 bool g_webViewReady = false;
 bool g_closePending = false;
+std::atomic_bool g_restartInProgress{false};
+std::thread g_restartThread;
 
 std::string Trim(std::string value) {
     const auto first = value.find_first_not_of(" \t\r\n");
@@ -722,6 +727,111 @@ void FocusWindow(HWND window) {
     }
 }
 
+struct AfxwWindowSearch {
+    std::vector<HWND> windows;
+};
+
+BOOL CALLBACK FindAfxwWindows(HWND window, LPARAM parameter) {
+    auto* search = reinterpret_cast<AfxwWindowSearch*>(parameter);
+    wchar_t className[256]{};
+    if (GetClassNameW(window, className, static_cast<int>(std::size(className))) > 0 &&
+        wcscmp(className, kAfxwWindowClassName) == 0) {
+        try {
+            search->windows.push_back(window);
+        } catch (...) {
+            return FALSE;
+        }
+    }
+    return TRUE;
+}
+
+bool IsSamePath(std::wstring_view left, std::wstring_view right) {
+    return left.size() <= INT_MAX && right.size() <= INT_MAX &&
+        CompareStringOrdinal(left.data(), static_cast<int>(left.size()),
+            right.data(), static_cast<int>(right.size()), TRUE) == CSTR_EQUAL;
+}
+
+bool FindSingleAfxwWindow(HWND& window, HANDLE& process, std::wstring& executablePath,
+    std::wstring& workingDirectory) {
+    const std::filesystem::path targetPath = g_configPath.parent_path() / L"afxw.exe";
+    std::error_code fileError;
+    if (!std::filesystem::is_regular_file(targetPath, fileError) || fileError) return false;
+
+    AfxwWindowSearch search;
+    if (!EnumWindows(FindAfxwWindows, reinterpret_cast<LPARAM>(&search)) || search.windows.size() != 1) return false;
+
+    DWORD processId = 0;
+    if (GetWindowThreadProcessId(search.windows.front(), &processId) == 0 || processId == 0) return false;
+    HANDLE processHandle = OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, processId);
+    if (!processHandle) return false;
+
+    std::wstring processPath(32768, L'\0');
+    DWORD processPathLength = static_cast<DWORD>(processPath.size());
+    if (!QueryFullProcessImageNameW(processHandle, 0, processPath.data(), &processPathLength)) {
+        CloseHandle(processHandle);
+        return false;
+    }
+    processPath.resize(processPathLength);
+
+    const std::wstring targetPathString = targetPath.lexically_normal().wstring();
+    if (!IsSamePath(processPath, targetPathString)) {
+        CloseHandle(processHandle);
+        return false;
+    }
+
+    window = search.windows.front();
+    process = processHandle;
+    executablePath = targetPathString;
+    workingDirectory = targetPath.parent_path().wstring();
+    return true;
+}
+
+bool LaunchAfxw(const std::wstring& executablePath, const std::wstring& workingDirectory) {
+    const HINSTANCE result = ShellExecuteW(nullptr, L"open", executablePath.c_str(), nullptr,
+        workingDirectory.c_str(), SW_SHOWNORMAL);
+    return reinterpret_cast<INT_PTR>(result) > 32;
+}
+
+void RestartAfxwAfterClose(HWND window, HANDLE process, std::wstring executablePath,
+    std::wstring workingDirectory) {
+    DWORD windowProcessId = 0;
+    GetWindowThreadProcessId(window, &windowProcessId);
+    const DWORD processId = GetProcessId(process);
+    const bool closePosted = processId != 0 && windowProcessId == processId &&
+        PostMessageW(window, WM_CLOSE, 0, 0) != FALSE;
+    const DWORD waitResult = closePosted
+        ? WaitForSingleObject(process, kAfxwShutdownTimeoutMilliseconds)
+        : WaitForSingleObject(process, 0);
+    if (waitResult == WAIT_OBJECT_0) {
+        LaunchAfxw(executablePath, workingDirectory);
+    }
+    CloseHandle(process);
+    g_restartInProgress.store(false);
+}
+
+void RequestAfxwRestart() {
+    bool expected = false;
+    if (!g_restartInProgress.compare_exchange_strong(expected, true)) return;
+    if (g_restartThread.joinable()) g_restartThread.join();
+
+    HWND window = nullptr;
+    HANDLE process = nullptr;
+    std::wstring executablePath;
+    std::wstring workingDirectory;
+    if (!FindSingleAfxwWindow(window, process, executablePath, workingDirectory)) {
+        g_restartInProgress.store(false);
+        return;
+    }
+
+    try {
+        g_restartThread = std::thread(RestartAfxwAfterClose, window, process,
+            std::move(executablePath), std::move(workingDirectory));
+    } catch (...) {
+        CloseHandle(process);
+        g_restartInProgress.store(false);
+    }
+}
+
 bool CheckWebView2Runtime() {
     LPWSTR version = nullptr;
     const HRESULT result = GetAvailableCoreWebView2BrowserVersionString(nullptr, &version);
@@ -812,7 +922,13 @@ void InitializeWebView(HWND window) {
                                     [](ICoreWebView2*, ICoreWebView2WebMessageReceivedEventArgs* args) -> HRESULT {
                                         LPWSTR message = nullptr;
                                         if (SUCCEEDED(args->TryGetWebMessageAsString(&message)) && message) {
-                                            g_isDirty = wcscmp(message, L"dirty") == 0;
+                                            if (wcscmp(message, L"dirty") == 0) {
+                                                g_isDirty = true;
+                                            } else if (wcscmp(message, L"clean") == 0) {
+                                                g_isDirty = false;
+                                            } else if (wcscmp(message, L"restart-afxw") == 0) {
+                                                RequestAfxwRestart();
+                                            }
                                             CoTaskMemFree(message);
                                         }
                                         return S_OK;
@@ -1078,6 +1194,7 @@ int RunApplication() {
         DispatchMessageW(&message);
     }
 
+    if (g_restartThread.joinable()) g_restartThread.join();
     StopServer();
     WSACleanup();
     if (g_webViewController) g_webViewController->Close();

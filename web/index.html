@@ -406,6 +406,7 @@
     state.deleteOnSave = false;
     setDirty(false);
     setStatus(data.deleted ? 'AFXW.KEYを削除しました。あふｗの標準設定に戻ります。' : 'AFXW.KEYを保存しました。あふｗを再起動すると反映されます。');
+    if (window.chrome && window.chrome.webview) window.chrome.webview.postMessage('restart-afxw');
   }
 
   function beginCapture() {
