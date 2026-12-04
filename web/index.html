@@ -19,6 +19,9 @@
     @media(min-width:1301px){.config-workspace{grid-template-columns:minmax(0,4fr) minmax(0,6fr)}}
   </style>
   <style>
+    .keyboard-row-keypad{display:flex;gap:5px}.keyboard-main{display:flex;flex:1 1 0;gap:5px;min-width:0}.keyboard-numpad{display:grid;flex:0 0 53.333%;grid-template-columns:repeat(4,minmax(0,1fr));grid-auto-rows:43px;gap:5px;min-width:0}
+  </style>
+  <style>
     .list-header{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:8px}.list-header h2{font-size:17px;margin:0}.list-toolbar{margin-bottom:10px}
   </style>
 </head>
@@ -143,11 +146,11 @@
     [keyboardKey('Caps Lock',20,1.7),...Array.from('ASDFGHJKL',(label)=>keyboardKey(label,label.charCodeAt(0))),keyboardKey(';',187),keyboardKey(':',186),keyboardKey(']',221),keyboardKey('Enter',13,1.45)],
     [keyboardKey('Shift',16,2.1),...Array.from('ZXCVBNM',(label)=>keyboardKey(label,label.charCodeAt(0))),keyboardKey(',',188),keyboardKey('.',190),keyboardKey('/',191),keyboardKey('_',226),keyboardKey('Shift',16,2.1)],
     [keyboardKey('Control',17,1.4),keyboardKey('Left Windows',91,1.1),keyboardKey('Alt',18,1.1),keyboardKey('無変換',29,1.25),keyboardKey('Space',32,5,'space-key'),keyboardKey('変換',28,1.25),keyboardKey('かな',242,1.15),keyboardKey('Alt',18,1.1),keyboardKey('Right Windows',92,1.1),keyboardKey('Context Menu',93,1.1),keyboardKey('Control',17,1.4)],
-    [keyboardKey('Insert',45),keyboardKey('Home',36),keyboardKey('PageUp',33),keyboardGap(0.5),keyboardKey('Num Lock',144),keyboardKey('/',111),keyboardKey('*',106),keyboardKey('-',109)],
-    [keyboardKey('Delete',46),keyboardKey('End',35),keyboardKey('PageDown',34),keyboardGap(0.5),keyboardKey('7',103),keyboardKey('8',104),keyboardKey('9',105),keyboardKey('+',107,1.4)],
-    [keyboardGap(2.5),keyboardKey('←',37),keyboardKey('↑',38),keyboardKey('→',39),keyboardGap(0.5),keyboardKey('4',100),keyboardKey('5',101),keyboardKey('6',102),keyboardGap(1.4)],
-    [keyboardGap(2.5),keyboardKey('↓',40),keyboardGap(1),keyboardGap(0.5),keyboardKey('1',97),keyboardKey('2',98),keyboardKey('3',99)],
-    [keyboardGap(4),keyboardGap(0.5),keyboardKey('0',96,2),keyboardKey('.',110),keyboardGap(0.5)]
+    {main:[keyboardKey('Insert',45),keyboardKey('Home',36),keyboardKey('PageUp',33),keyboardGap(0.5)],numpad:[keyboardKey('Num Lock',144),keyboardKey('/',111),keyboardKey('*',106),keyboardKey('-',109)]},
+    {main:[keyboardKey('Delete',46),keyboardKey('End',35),keyboardKey('PageDown',34),keyboardGap(0.5)],numpad:[keyboardKey('7',103),keyboardKey('8',104),keyboardKey('9',105),keyboardKey('+',107,1.4)]},
+    {main:[keyboardGap(3),keyboardKey('↑',38),keyboardGap(1)],numpad:[keyboardKey('4',100),keyboardKey('5',101),keyboardKey('6',102)]},
+    {main:[keyboardGap(2),keyboardKey('←',37),keyboardKey('↓',40),keyboardKey('→',39)],numpad:[keyboardKey('1',97),keyboardKey('2',98),keyboardKey('3',99)]},
+    {main:[keyboardGap(4.5)],numpad:[keyboardKey('0',96,2),keyboardKey('.',110)]}
   ];
 
   function setStatus(message, error=false) {
@@ -239,32 +242,38 @@
     return match ? `${match.description} — 標準キー: ${keyLabel(match.code)}` : `標準一覧にない機能キー（${keyLabel(code)}）`;
   }
 
+  function renderKeyboardItem(item, modifier, selected, numpad=false) {
+    if (item.gap) return `<span class="keyboard-spacer" aria-hidden="true" style="flex:${item.gap}"></span>`;
+    const input = String(modifier * 1000 + item.code).padStart(4,'0');
+    const entry = currentEntries().find(candidate=>candidate.input===input);
+    const standard = state.catalog[state.mode].find(candidate=>candidate.code===input);
+    const stateName = entry ? 'custom' : standard ? 'default' : 'none';
+    let description = `${keyLabel(input)}\n`;
+    if (entry?.kind === 'command') {
+      description += `カスタム割り当て: コマンドライン\n${entry.value}`;
+    } else if (entry) {
+      description += `カスタム割り当て: ${functionTargetText(entry.value)}`;
+    } else if (standard) {
+      description += `標準機能: ${standard.description}`;
+    } else {
+      description += '割り当てなし';
+    }
+    if (item.code === 9) description += '\nTABキーはこのツールでは設定できません';
+    if (state.mode === 'NORMAL' && isFunctionKeyCode(item.code)) description += '\nファイル管理画面ではF1～F12の機能割り当てを設定できません';
+    if (state.mode === 'NORMAL' && isNumpadFunctionKeyCode(item.code)) description += '\nファイル管理画面ではテンキー1～9の機能割り当てを設定できません';
+    const stateLabel = entry ? '個別' : standard ? '標準' : '';
+    const ariaLabel = `${item.label}。${description.replaceAll('\n','。')}`;
+    const layoutStyle = numpad && item.width >= 2 ? `grid-column:span ${item.width}` : `flex:${item.width}`;
+    return `<button type="button" class="keyboard-key ${item.extra}" style="${layoutStyle}" data-key-code="${item.code}" data-state="${stateName}"${input===selected?' data-selected="true"':''} title="${escapeHtml(description)}" aria-label="${escapeHtml(ariaLabel)}"><span class="key-name">${escapeHtml(item.label)}</span>${stateLabel?`<span class="key-state">${stateLabel}</span>`:''}</button>`;
+  }
+
   function renderKeyboard() {
     const modifier = Number(byId('keyboardModifier').value);
     const selected = state.keyboardSelection;
-    byId('keyboard').innerHTML = keyboardRows.map(row=>`<div class="keyboard-row">${row.map(item=>{
-      if (item.gap) return `<span class="keyboard-spacer" aria-hidden="true" style="flex:${item.gap}"></span>`;
-      const input = String(modifier * 1000 + item.code).padStart(4,'0');
-      const entry = currentEntries().find(candidate=>candidate.input===input);
-      const standard = state.catalog[state.mode].find(candidate=>candidate.code===input);
-      const stateName = entry ? 'custom' : standard ? 'default' : 'none';
-      let description = `${keyLabel(input)}\n`;
-      if (entry?.kind === 'command') {
-        description += `カスタム割り当て: コマンドライン\n${entry.value}`;
-      } else if (entry) {
-        description += `カスタム割り当て: ${functionTargetText(entry.value)}`;
-      } else if (standard) {
-        description += `標準機能: ${standard.description}`;
-      } else {
-        description += '割り当てなし';
-      }
-      if (item.code === 9) description += '\nTABキーはこのツールでは設定できません';
-      if (state.mode === 'NORMAL' && isFunctionKeyCode(item.code)) description += '\nファイル管理画面ではF1～F12の機能割り当てを設定できません';
-      if (state.mode === 'NORMAL' && isNumpadFunctionKeyCode(item.code)) description += '\nファイル管理画面ではテンキー1～9の機能割り当てを設定できません';
-      const stateLabel = entry ? '個別' : standard ? '標準' : '';
-      const ariaLabel = `${item.label}。${description.replaceAll('\n','。')}`;
-      return `<button type="button" class="keyboard-key ${item.extra}" style="flex:${item.width}" data-key-code="${item.code}" data-state="${stateName}"${input===selected?' data-selected="true"':''} title="${escapeHtml(description)}" aria-label="${escapeHtml(ariaLabel)}"><span class="key-name">${escapeHtml(item.label)}</span>${stateLabel?`<span class="key-state">${stateLabel}</span>`:''}</button>`;
-    }).join('')}</div>`).join('');
+    byId('keyboard').innerHTML = keyboardRows.map(row=>Array.isArray(row)
+      ? `<div class="keyboard-row">${row.map(item=>renderKeyboardItem(item,modifier,selected)).join('')}</div>`
+      : `<div class="keyboard-row keyboard-row-keypad"><div class="keyboard-main">${row.main.map(item=>renderKeyboardItem(item,modifier,selected)).join('')}</div><div class="keyboard-numpad">${row.numpad.map(item=>renderKeyboardItem(item,modifier,selected,true)).join('')}</div></div>`
+    ).join('');
     byId('keyboard').querySelectorAll('[data-selected="true"]').forEach(node=>node.classList.add('selected'));
   }
 
