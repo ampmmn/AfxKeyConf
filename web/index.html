@@ -107,7 +107,7 @@
       </div>
       <div class="footer">
         <div class="actions">
-          <button type="button" class="button danger" id="resetMode">この画面の割り当てをすべて削除</button>
+          <button type="button" class="button danger" id="resetMode">ファイル管理画面の割り当てをすべて削除</button>
           <button type="button" class="button danger" id="resetAll">全設定を初期状態にする（ファイル削除）</button>
         </div>
         <div class="actions">
@@ -300,6 +300,7 @@
 
   function renderMode() {
     document.querySelectorAll('.tabs button').forEach(button=>button.classList.toggle('active',button.dataset.mode===state.mode));
+    byId('resetMode').textContent = `${modeNames[state.mode]}の割り当てをすべて削除`;
     byId('kind').value = 'swap';
     byId('kind').disabled = state.mode !== 'NORMAL';
     byId('functionField').classList.remove('hidden');
