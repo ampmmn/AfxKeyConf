@@ -33,6 +33,7 @@ constexpr wchar_t kMutexName[] = L"Global\\AfxKeyConfigServer.Instance.v1";
 constexpr wchar_t kApplicationMappingName[] = L"Local\\AfxKeyConfigServer.Window.v1";
 constexpr wchar_t kWindowClassName[] = L"AfxKeyConfigServerWindow.v1";
 constexpr wchar_t kAfxwWindowClassName[] = L"TAfxWForm";
+constexpr wchar_t kAfxwConfigWindowClassName[] = L"TAfxWCfgForm";
 constexpr UINT kDirtyStateMessage = WM_APP + 1;
 constexpr DWORD kAfxwShutdownTimeoutMilliseconds = 30000;
 
@@ -745,6 +746,22 @@ BOOL CALLBACK FindAfxwWindows(HWND window, LPARAM parameter) {
     return TRUE;
 }
 
+BOOL CALLBACK FindAfxwConfigWindow(HWND window, LPARAM parameter) {
+    auto* found = reinterpret_cast<bool*>(parameter);
+    wchar_t className[256]{};
+    if (GetClassNameW(window, className, static_cast<int>(std::size(className))) > 0 &&
+        wcscmp(className, kAfxwConfigWindowClassName) == 0) {
+        *found = true;
+    }
+    return TRUE;
+}
+
+bool IsAfxwConfigWindowOpen() {
+    bool found = false;
+    if (!EnumWindows(FindAfxwConfigWindow, reinterpret_cast<LPARAM>(&found))) return true;
+    return found;
+}
+
 bool IsSamePath(std::wstring_view left, std::wstring_view right) {
     return left.size() <= INT_MAX && right.size() <= INT_MAX &&
         CompareStringOrdinal(left.data(), static_cast<int>(left.size()),
@@ -794,6 +811,12 @@ bool LaunchAfxw(const std::wstring& executablePath, const std::wstring& workingD
 
 void RestartAfxwAfterClose(HWND window, HANDLE process, std::wstring executablePath,
     std::wstring workingDirectory) {
+    if (IsAfxwConfigWindowOpen()) {
+        CloseHandle(process);
+        g_restartInProgress.store(false);
+        return;
+    }
+
     DWORD windowProcessId = 0;
     GetWindowThreadProcessId(window, &windowProcessId);
     const DWORD processId = GetProcessId(process);
