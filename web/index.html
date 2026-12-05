@@ -500,6 +500,7 @@
     byId('kind').disabled = state.mode !== 'NORMAL';
     byId('functionField').classList.remove('hidden');
     byId('commandField').classList.add('hidden');
+    reportCommandDropTarget();
     renderSourceKeys();
     state.keyboardSelection = readSourceCode();
     renderFunctions();
@@ -678,8 +679,32 @@
     const command = byId('kind').value === 'command';
     byId('functionField').classList.toggle('hidden',command);
     byId('commandField').classList.toggle('hidden',!command);
+    reportCommandDropTarget();
   });
   const commandValue = byId('commandValue');
+  function reportCommandDropTarget() {
+    if (!window.chrome || !window.chrome.webview) return;
+    const rect = commandValue.getBoundingClientRect();
+    const visible = !byId('commandField').classList.contains('hidden') && rect.width > 0 && rect.height > 0;
+    const scale = window.devicePixelRatio || 1;
+    const coordinates = visible
+      ? [Math.floor(rect.left * scale), Math.floor(rect.top * scale), Math.ceil(rect.right * scale), Math.ceil(rect.bottom * scale)]
+      : [0,0,0,0];
+    window.chrome.webview.postMessage(`drop-target|${coordinates.join('|')}`);
+  }
+  if (window.chrome && window.chrome.webview) {
+    window.chrome.webview.addEventListener('message',event=>{
+      if (typeof event.data !== 'string' || !event.data) return;
+      const value = `"${event.data}"`;
+      setCommandValue(value);
+      commandValue.focus();
+      commandValue.setSelectionRange(value.length,value.length);
+    });
+  }
+  window.addEventListener('resize',reportCommandDropTarget);
+  window.addEventListener('scroll',reportCommandDropTarget,true);
+  new ResizeObserver(reportCommandDropTarget).observe(commandValue);
+  reportCommandDropTarget();
   for (const eventName of ['input','select','keyup','mouseup','blur']) {
     commandValue.addEventListener(eventName,rememberCommandSelection);
   }

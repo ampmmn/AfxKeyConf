@@ -1,5 +1,6 @@
 #include <winsock2.h>
 #include <windows.h>
+#include <ole2.h>
 #include <shellapi.h>
 #include <shlobj.h>
 #include <ws2tcpip.h>
@@ -13,10 +14,12 @@
 #include <chrono>
 #include <climits>
 #include <cstdio>
+#include <cwchar>
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
 #include <map>
+#include <new>
 #include <regex>
 #include <sstream>
 #include <string>
@@ -82,6 +85,10 @@ Microsoft::WRL::ComPtr<ICoreWebView2Environment> g_webViewEnvironment;
 Microsoft::WRL::ComPtr<ICoreWebView2Controller> g_webViewController;
 Microsoft::WRL::ComPtr<ICoreWebView2> g_webView;
 std::wstring g_webViewUserDataPath;
+RECT g_commandDropTargetRect{};
+bool g_commandDropTargetVisible = false;
+IDropTarget* g_fileDropTarget = nullptr;
+std::vector<HWND> g_dropTargetWindows;
 bool g_isDirty = false;
 bool g_webViewReady = false;
 bool g_closePending = false;
@@ -134,6 +141,179 @@ std::string JsonEscape(std::string_view value) {
         }
     }
     return result;
+}
+
+bool IsPointInCommandDropTarget(POINTL point) {
+    return g_commandDropTargetVisible &&
+        point.x >= g_commandDropTargetRect.left && point.x < g_commandDropTargetRect.right &&
+        point.y >= g_commandDropTargetRect.top && point.y < g_commandDropTargetRect.bottom;
+}
+
+bool GetSingleDroppedFile(IDataObject* dataObject, std::wstring& path) {
+    if (!dataObject) return false;
+    FORMATETC format{};
+    format.cfFormat = CF_HDROP;
+    format.dwAspect = DVASPECT_CONTENT;
+    format.lindex = -1;
+    format.tymed = TYMED_HGLOBAL;
+    STGMEDIUM medium{};
+    if (FAILED(dataObject->GetData(&format, &medium))) return false;
+    bool valid = false;
+    if (medium.tymed == TYMED_HGLOBAL && medium.hGlobal) {
+        const auto drop = reinterpret_cast<HDROP>(medium.hGlobal);
+        if (DragQueryFileW(drop, 0xFFFFFFFF, nullptr, 0) == 1) {
+            const UINT length = DragQueryFileW(drop, 0, nullptr, 0);
+            if (length > 0) {
+                path.assign(static_cast<size_t>(length) + 1, L'\0');
+                const UINT copied = DragQueryFileW(drop, 0, path.data(), length + 1);
+                path.resize(copied);
+                const DWORD attributes = GetFileAttributesW(path.c_str());
+                valid = copied == length && attributes != INVALID_FILE_ATTRIBUTES &&
+                    (attributes & FILE_ATTRIBUTE_DIRECTORY) == 0;
+            }
+        }
+    }
+    ReleaseStgMedium(&medium);
+    if (!valid) path.clear();
+    return valid;
+}
+
+class FileDropTarget final : public IDropTarget {
+public:
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID interfaceId, void** object) override {
+        if (!object) return E_POINTER;
+        *object = nullptr;
+        if (interfaceId == IID_IUnknown || interfaceId == IID_IDropTarget) {
+            *object = static_cast<IDropTarget*>(this);
+            AddRef();
+            return S_OK;
+        }
+        return E_NOINTERFACE;
+    }
+
+    ULONG STDMETHODCALLTYPE AddRef() override {
+        return static_cast<ULONG>(InterlockedIncrement(&referenceCount_));
+    }
+
+    ULONG STDMETHODCALLTYPE Release() override {
+        const LONG remaining = InterlockedDecrement(&referenceCount_);
+        if (remaining == 0) delete this;
+        return static_cast<ULONG>(remaining);
+    }
+
+    HRESULT STDMETHODCALLTYPE DragEnter(IDataObject* dataObject, DWORD, POINTL point, DWORD* effect) override {
+        if (!effect) return E_POINTER;
+        const DWORD allowedEffects = *effect;
+        *effect = DROPEFFECT_NONE;
+        std::wstring path;
+        hasSingleFile_ = (allowedEffects & DROPEFFECT_COPY) != 0 && GetSingleDroppedFile(dataObject, path);
+        if (hasSingleFile_ && IsPointInCommandDropTarget(point)) *effect = DROPEFFECT_COPY;
+        return S_OK;
+    }
+
+    HRESULT STDMETHODCALLTYPE DragOver(DWORD, POINTL point, DWORD* effect) override {
+        if (!effect) return E_POINTER;
+        const DWORD allowedEffects = *effect;
+        *effect = hasSingleFile_ && (allowedEffects & DROPEFFECT_COPY) != 0 &&
+            IsPointInCommandDropTarget(point) ? DROPEFFECT_COPY : DROPEFFECT_NONE;
+        return S_OK;
+    }
+
+    HRESULT STDMETHODCALLTYPE DragLeave() override {
+        hasSingleFile_ = false;
+        return S_OK;
+    }
+
+    HRESULT STDMETHODCALLTYPE Drop(IDataObject* dataObject, DWORD, POINTL point, DWORD* effect) override {
+        if (!effect) return E_POINTER;
+        const DWORD allowedEffects = *effect;
+        *effect = DROPEFFECT_NONE;
+        if (!hasSingleFile_ || (allowedEffects & DROPEFFECT_COPY) == 0 || !IsPointInCommandDropTarget(point)) {
+            hasSingleFile_ = false;
+            return S_OK;
+        }
+        std::wstring path;
+        if (GetSingleDroppedFile(dataObject, path) && g_webView &&
+            SUCCEEDED(g_webView->PostWebMessageAsString(path.c_str()))) {
+            *effect = DROPEFFECT_COPY;
+        }
+        hasSingleFile_ = false;
+        return S_OK;
+    }
+
+private:
+    ~FileDropTarget() = default;
+    volatile LONG referenceCount_ = 1;
+    bool hasSingleFile_ = false;
+};
+
+HRESULT RegisterWindowDropTarget(HWND window) {
+    if (!window || !IsWindow(window)) return E_INVALIDARG;
+    if (std::find(g_dropTargetWindows.begin(), g_dropTargetWindows.end(), window) != g_dropTargetWindows.end()) return S_FALSE;
+    bool created = false;
+    if (!g_fileDropTarget) {
+        g_fileDropTarget = new (std::nothrow) FileDropTarget();
+        if (!g_fileDropTarget) return E_OUTOFMEMORY;
+        created = true;
+    }
+    const HRESULT result = RegisterDragDrop(window, g_fileDropTarget);
+    if (FAILED(result)) {
+        if (created) {
+            g_fileDropTarget->Release();
+            g_fileDropTarget = nullptr;
+        }
+        return result;
+    }
+    try {
+        g_dropTargetWindows.push_back(window);
+    } catch (...) {
+        RevokeDragDrop(window);
+        if (created) {
+            g_fileDropTarget->Release();
+            g_fileDropTarget = nullptr;
+        }
+        return E_OUTOFMEMORY;
+    }
+    return S_OK;
+}
+
+BOOL CALLBACK RegisterWebViewChildDropTarget(HWND child, LPARAM) {
+    if (child != g_window) RegisterWindowDropTarget(child);
+    return TRUE;
+}
+
+void RegisterWebViewChildDropTargets(HWND window) {
+    EnumChildWindows(window, RegisterWebViewChildDropTarget, 0);
+}
+
+void UnregisterWindowDropTargets() {
+    if (!g_fileDropTarget) return;
+    for (auto window = g_dropTargetWindows.rbegin(); window != g_dropTargetWindows.rend(); ++window) {
+        if (IsWindow(*window)) RevokeDragDrop(*window);
+    }
+    g_dropTargetWindows.clear();
+    g_fileDropTarget->Release();
+    g_fileDropTarget = nullptr;
+}
+
+bool ParseDropTargetMessage(std::wstring_view message, RECT& clientRect) {
+    constexpr std::wstring_view prefix = L"drop-target|";
+    if (!message.starts_with(prefix)) return false;
+    message.remove_prefix(prefix.size());
+    std::array<LONG, 4> coordinates{};
+    for (size_t index = 0; index < coordinates.size(); ++index) {
+        const size_t separator = message.find(L'|');
+        if ((index < coordinates.size() - 1 && separator == std::wstring_view::npos) ||
+            (index == coordinates.size() - 1 && separator != std::wstring_view::npos)) return false;
+        const std::wstring value(message.substr(0, separator));
+        wchar_t* end = nullptr;
+        const long parsed = std::wcstol(value.c_str(), &end, 10);
+        if (!end || end == value.c_str() || *end != L'\0') return false;
+        coordinates[index] = static_cast<LONG>(parsed);
+        if (separator != std::wstring_view::npos) message.remove_prefix(separator + 1);
+    }
+    clientRect = {coordinates[0], coordinates[1], coordinates[2], coordinates[3]};
+    return true;
 }
 
 std::string ReadResource(int resourceId) {
@@ -939,13 +1119,36 @@ void InitializeWebView(HWND window) {
                                 return S_OK;
                             }
 
+                            Microsoft::WRL::ComPtr<ICoreWebView2Controller4> controller4;
+                            if (FAILED(controller->QueryInterface(IID_PPV_ARGS(&controller4))) ||
+                                FAILED(controller4->put_AllowExternalDrop(FALSE))) {
+                                ShowError(L"WebView2の外部ファイルドロップを設定できませんでした。");
+                                DestroyWindow(window);
+                                return S_OK;
+                            }
+                            RegisterWebViewChildDropTargets(window);
+
                             EventRegistrationToken messageToken{};
                             HRESULT eventResult = g_webView->add_WebMessageReceived(
                                 Microsoft::WRL::Callback<ICoreWebView2WebMessageReceivedEventHandler>(
                                     [](ICoreWebView2*, ICoreWebView2WebMessageReceivedEventArgs* args) -> HRESULT {
                                         LPWSTR message = nullptr;
                                         if (SUCCEEDED(args->TryGetWebMessageAsString(&message)) && message) {
-                                            if (wcscmp(message, L"dirty") == 0) {
+                                            const std::wstring_view text(message);
+                                            if (text.starts_with(L"drop-target|")) {
+                                                RECT clientRect{};
+                                                POINT screenOrigin{};
+                                                if (ParseDropTargetMessage(text, clientRect) &&
+                                                    clientRect.right > clientRect.left && clientRect.bottom > clientRect.top &&
+                                                    ClientToScreen(g_window, &screenOrigin)) {
+                                                    OffsetRect(&clientRect, screenOrigin.x, screenOrigin.y);
+                                                    g_commandDropTargetRect = clientRect;
+                                                    g_commandDropTargetVisible = true;
+                                                } else {
+                                                    SetRectEmpty(&g_commandDropTargetRect);
+                                                    g_commandDropTargetVisible = false;
+                                                }
+                                            } else if (wcscmp(message, L"dirty") == 0) {
                                                 g_isDirty = true;
                                             } else if (wcscmp(message, L"clean") == 0) {
                                                 g_isDirty = false;
@@ -958,6 +1161,19 @@ void InitializeWebView(HWND window) {
                                     }).Get(), &messageToken);
                             if (FAILED(eventResult)) {
                                 ShowError(L"画面状態の通知を設定できませんでした。");
+                                DestroyWindow(window);
+                                return S_OK;
+                            }
+
+                            EventRegistrationToken navigationToken{};
+                            eventResult = g_webView->add_NavigationCompleted(
+                                Microsoft::WRL::Callback<ICoreWebView2NavigationCompletedEventHandler>(
+                                    [window](ICoreWebView2*, ICoreWebView2NavigationCompletedEventArgs*) -> HRESULT {
+                                        RegisterWebViewChildDropTargets(window);
+                                        return S_OK;
+                                    }).Get(), &navigationToken);
+                            if (FAILED(eventResult)) {
+                                ShowError(L"画面のナビゲーション通知を設定できませんでした。");
                                 DestroyWindow(window);
                                 return S_OK;
                             }
@@ -1031,6 +1247,7 @@ LRESULT CALLBACK WindowProcedure(HWND window, UINT message, WPARAM wParam, LPARA
         DestroyWindow(window);
         return 0;
     case WM_DESTROY:
+        UnregisterWindowDropTargets();
         if (g_sharedState) InterlockedExchange64(&g_sharedState->window, 0);
         g_serverStop.store(true);
         PostQuitMessage(0);
@@ -1083,7 +1300,7 @@ int RunApplication() {
         return ready ? 0 : 1;
     }
 
-    const HRESULT comResult = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    const HRESULT comResult = OleInitialize(nullptr);
     if (FAILED(comResult)) {
         ShowError(L"WebView2を初期化するためのCOMを開始できません。");
         ReleaseMutex(mutex);
@@ -1091,14 +1308,14 @@ int RunApplication() {
         return 1;
     }
     if (!CheckWebView2Runtime()) {
-        CoUninitialize();
+        OleUninitialize();
         ReleaseMutex(mutex);
         CloseHandle(mutex);
         return 1;
     }
     if (!PrepareWebView2UserDataPath()) {
         ShowError(L"WebView2のユーザーデータ保存先を準備できません。");
-        CoUninitialize();
+        OleUninitialize();
         ReleaseMutex(mutex);
         CloseHandle(mutex);
         return 1;
@@ -1108,7 +1325,7 @@ int RunApplication() {
         sizeof(SharedApplicationState), kApplicationMappingName);
     if (!mapping) {
         ShowError(L"設定画面情報を作成できません。");
-        CoUninitialize();
+        OleUninitialize();
         ReleaseMutex(mutex);
         CloseHandle(mutex);
         return 1;
@@ -1118,7 +1335,7 @@ int RunApplication() {
     if (!g_sharedState) {
         ShowError(L"設定画面情報を初期化できません。");
         CloseHandle(mapping);
-        CoUninitialize();
+        OleUninitialize();
         ReleaseMutex(mutex);
         CloseHandle(mutex);
         return 1;
@@ -1132,7 +1349,7 @@ int RunApplication() {
         UnmapViewOfFile(g_sharedState);
         g_sharedState = nullptr;
         CloseHandle(mapping);
-        CoUninitialize();
+        OleUninitialize();
         ReleaseMutex(mutex);
         CloseHandle(mutex);
         return 1;
@@ -1144,7 +1361,7 @@ int RunApplication() {
         UnmapViewOfFile(g_sharedState);
         g_sharedState = nullptr;
         CloseHandle(mapping);
-        CoUninitialize();
+        OleUninitialize();
         ReleaseMutex(mutex);
         CloseHandle(mutex);
         return 1;
@@ -1161,7 +1378,7 @@ int RunApplication() {
         UnmapViewOfFile(g_sharedState);
         g_sharedState = nullptr;
         CloseHandle(mapping);
-        CoUninitialize();
+        OleUninitialize();
         ReleaseMutex(mutex);
         CloseHandle(mutex);
         return 1;
@@ -1183,7 +1400,7 @@ int RunApplication() {
         UnmapViewOfFile(g_sharedState);
         g_sharedState = nullptr;
         CloseHandle(mapping);
-        CoUninitialize();
+        OleUninitialize();
         ReleaseMutex(mutex);
         CloseHandle(mutex);
         return 1;
@@ -1200,7 +1417,21 @@ int RunApplication() {
         UnmapViewOfFile(g_sharedState);
         g_sharedState = nullptr;
         CloseHandle(mapping);
-        CoUninitialize();
+        OleUninitialize();
+        ReleaseMutex(mutex);
+        CloseHandle(mutex);
+        return 1;
+    }
+    if (FAILED(RegisterWindowDropTarget(g_window))) {
+        ShowError(L"ファイルドロップを初期化できません。");
+        DestroyWindow(g_window);
+        StopServer();
+        WSACleanup();
+        UnregisterClassW(kWindowClassName, instance);
+        UnmapViewOfFile(g_sharedState);
+        g_sharedState = nullptr;
+        CloseHandle(mapping);
+        OleUninitialize();
         ReleaseMutex(mutex);
         CloseHandle(mutex);
         return 1;
@@ -1230,7 +1461,7 @@ int RunApplication() {
     }
     UnregisterClassW(kWindowClassName, instance);
     CloseHandle(mapping);
-    CoUninitialize();
+    OleUninitialize();
     ReleaseMutex(mutex);
     CloseHandle(mutex);
     return 0;
