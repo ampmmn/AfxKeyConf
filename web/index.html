@@ -33,6 +33,10 @@
     @media(max-width:1300px){.keyboard-layout{min-width:697.5px}}
     #sourceKey{flex:1;min-width:0}
   </style>
+  <style>
+    main{padding-bottom:100px}.save-float{position:fixed;right:20px;bottom:20px;z-index:1000;display:flex;align-items:center;gap:12px;max-width:calc(100vw - 32px);padding:10px 12px;border:1px solid #cbd2d9;border-radius:8px;background:#fff;box-shadow:0 4px 16px rgba(32,36,42,.22)}.save-float #dirtyLabel{max-width:320px;overflow-wrap:anywhere}
+    @media(max-width:480px){.save-float{right:12px;bottom:12px;left:12px;justify-content:space-between;gap:8px}.save-float #dirtyLabel{max-width:calc(100% - 90px)}}
+  </style>
 </head>
 <body>
   <header>
@@ -119,14 +123,14 @@
           <button type="button" class="button danger" id="resetMode">ファイル管理画面の割り当てをすべて削除</button>
           <button type="button" class="button danger" id="resetAll">全設定を初期状態にする（ファイル削除）</button>
         </div>
-        <div class="actions">
-          <span class="muted" id="dirtyLabel"></span>
-          <button type="button" class="button primary" id="save">保存</button>
-        </div>
       </div>
       <div id="status" class="status" role="status"></div>
     </section>
   </main>
+  <div class="save-float" role="group" aria-label="設定の保存">
+    <span class="muted" id="dirtyLabel" aria-live="polite"></span>
+    <button type="button" class="button primary" id="save">保存</button>
+  </div>
 <script>
 (() => {
   'use strict';
