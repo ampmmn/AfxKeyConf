@@ -126,6 +126,8 @@
   const state = {mode:'NORMAL', entries:{NORMAL:[], GVIEW:[], TVIEW:[]}, catalog:{NORMAL:[], GVIEW:[], TVIEW:[]}, version:'', dirty:false, deleteOnSave:false, capturing:false, keyboardSelection:null};
   const byId = id => document.getElementById(id);
   const modifierChecks = [['modShift',1], ['modCtrl',2], ['modAlt',4]];
+  const modifierSourceKeyCodes = new Set([16,17,18,91,92,160,161,162,163,164,165]);
+  const isModifierSourceKeyCode = code => modifierSourceKeyCodes.has(code);
   const isFunctionKeyCode = code => code >= 112 && code <= 123;
   const isNumpadFunctionKeyCode = code => code >= 97 && code <= 105;
   const isUnavailableNormalSourceKeyCode = code => isFunctionKeyCode(code) || isNumpadFunctionKeyCode(code);
@@ -219,7 +221,7 @@
     for (let code=0; code<=255; code++) allCodes.add(code);
     keyNames.clear();
     for (const [code,name] of names) keyNames.set(code,name);
-    select.innerHTML = [...allCodes].sort((a,b)=>a-b).map(code=>`<option value="${code}">${escapeHtml(names.get(code) || `キーコード ${String(code).padStart(3,'0')}`)}${code===9?' — 設定不可':state.mode==='NORMAL'&&isUnavailableNormalSourceKeyCode(code)?' — ファイル管理画面では設定不可':''}</option>`).join('');
+    select.innerHTML = [...allCodes].filter(code=>!isModifierSourceKeyCode(code)).sort((a,b)=>a-b).map(code=>`<option value="${code}">${escapeHtml(names.get(code) || `キーコード ${String(code).padStart(3,'0')}`)}${code===9?' — 設定不可':state.mode==='NORMAL'&&isUnavailableNormalSourceKeyCode(code)?' — ファイル管理画面では設定不可':''}</option>`).join('');
     if (selected) select.value = selected;
   }
 
@@ -245,6 +247,7 @@
   function renderKeyboardItem(item, modifier, selected, numpad=false) {
     if (item.gap) return `<span class="keyboard-spacer" aria-hidden="true" style="flex:${item.gap}"></span>`;
     const input = String(modifier * 1000 + item.code).padStart(4,'0');
+    const modifierSourceKey = isModifierSourceKeyCode(item.code);
     const entry = currentEntries().find(candidate=>candidate.input===input);
     const standard = state.catalog[state.mode].find(candidate=>candidate.code===input);
     const stateName = entry ? 'custom' : standard ? 'default' : 'none';
@@ -258,13 +261,14 @@
     } else {
       description += '割り当てなし';
     }
+    if (modifierSourceKey) description += '\n修飾キーは単独の割り当て元として選択できません';
     if (item.code === 9) description += '\nTABキーはこのツールでは設定できません';
     if (state.mode === 'NORMAL' && isFunctionKeyCode(item.code)) description += '\nファイル管理画面ではF1～F12の機能割り当てを設定できません';
     if (state.mode === 'NORMAL' && isNumpadFunctionKeyCode(item.code)) description += '\nファイル管理画面ではテンキー1～9の機能割り当てを設定できません';
     const stateLabel = entry ? '個別' : standard ? '標準' : '';
     const ariaLabel = `${item.label}。${description.replaceAll('\n','。')}`;
     const layoutStyle = numpad && item.width >= 2 ? `grid-column:span ${item.width}` : `flex:${item.width}`;
-    return `<button type="button" class="keyboard-key ${item.extra}" style="${layoutStyle}" data-key-code="${item.code}" data-state="${stateName}"${input===selected?' data-selected="true"':''} title="${escapeHtml(description)}" aria-label="${escapeHtml(ariaLabel)}"><span class="key-name">${escapeHtml(item.label)}</span>${stateLabel?`<span class="key-state">${stateLabel}</span>`:''}</button>`;
+    return `<button type="button" class="keyboard-key ${item.extra}" style="${layoutStyle}" data-key-code="${item.code}" data-state="${stateName}"${modifierSourceKey?' aria-disabled="true"':''}${input===selected?' data-selected="true"':''} title="${escapeHtml(description)}" aria-label="${escapeHtml(ariaLabel)}"><span class="key-name">${escapeHtml(item.label)}</span>${stateLabel?`<span class="key-state">${stateLabel}</span>`:''}</button>`;
   }
 
   function renderKeyboard() {
@@ -289,7 +293,13 @@
     byId('entryCount').textContent = query
       ? `検索結果: ${rows.length} 件 / 登録済み: ${entries.length} 件`
       : `登録済みのカスタム割り当て: ${entries.length} 件`;
-    byId('entries').innerHTML = rows.map(entry=>`<tr><td>${escapeHtml(keyLabel(entry.input))}</td><td>${escapeHtml(functionText(entry))}</td><td><div class="row-buttons"><button type="button" class="button" data-edit="${escapeHtml(entry.input)}">編集</button><button type="button" class="button danger" data-remove="${escapeHtml(entry.input)}">デフォルトに戻す</button></div></td></tr>`).join('');
+    byId('entries').innerHTML = rows.map(entry=>{
+      const modifierSourceKey = isModifierSourceKeyCode(Number(entry.input.slice(1)));
+      const editButton = modifierSourceKey
+        ? '<button type="button" class="button" disabled title="修飾キー単独の割り当ては編集できません">編集不可</button>'
+        : `<button type="button" class="button" data-edit="${escapeHtml(entry.input)}">編集</button>`;
+      return `<tr><td>${escapeHtml(keyLabel(entry.input))}</td><td>${escapeHtml(functionText(entry))}</td><td><div class="row-buttons">${editButton}<button type="button" class="button danger" data-remove="${escapeHtml(entry.input)}">デフォルトに戻す</button></div></td></tr>`;
+    }).join('');
     byId('empty').textContent = entries.length > 0 && query
       ? '検索条件に一致する割り当てがありません。'
       : 'この画面にはカスタム割り当てがありません。あふｗの標準動作が使用されます。';
@@ -380,6 +390,7 @@
     try {
       const input = readSourceCode();
       const sourceKeyCode = Number(input.slice(1));
+      if (isModifierSourceKeyCode(sourceKeyCode)) throw new Error('修飾キー単独は割り当て元にできません。');
       if (sourceKeyCode === 9) throw new Error('TABキーはAFXW.KEYで使用できません。');
       if (state.mode === 'NORMAL' && isFunctionKeyCode(sourceKeyCode)) throw new Error('ファイル管理画面のF1～F12割り当ては、あふｗ本体の設定画面で行ってください。');
       if (state.mode === 'NORMAL' && isNumpadFunctionKeyCode(sourceKeyCode)) throw new Error('ファイル管理画面のテンキー1～9割り当ては、あふｗ本体の設定画面で行ってください。');
@@ -448,7 +459,7 @@
         return;
       }
       const code = event.keyCode || event.which;
-      if (!code || code === 9 || (state.mode === 'NORMAL' && isUnavailableNormalSourceKeyCode(code)) || [16,17,18,91,92].includes(code)) return;
+      if (!code || code === 9 || (state.mode === 'NORMAL' && isUnavailableNormalSourceKeyCode(code)) || isModifierSourceKeyCode(code)) return;
       event.preventDefault();
       event.stopPropagation();
       byId('sourceKey').value = String(code);
@@ -488,7 +499,7 @@
   byId('keyboardModifier').addEventListener('change',renderKeyboard);
   byId('keyboard').addEventListener('click',event=>{
     const key = event.target.closest('[data-key-code]');
-    if (!key) return;
+    if (!key || key.getAttribute('aria-disabled') === 'true') return;
     const input = String(Number(byId('keyboardModifier').value) * 1000 + Number(key.dataset.keyCode)).padStart(4,'0');
     writeSourceCode(input);
     state.keyboardSelection = input;
