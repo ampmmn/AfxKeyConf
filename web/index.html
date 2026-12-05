@@ -16,7 +16,7 @@
     .keyboard-key .key-name{overflow:visible;text-overflow:clip;white-space:normal;overflow-wrap:anywhere;font-size:10px;line-height:1.05}
   </style>
   <style>
-    @media(min-width:1301px){.config-workspace{grid-template-columns:minmax(0,4fr) minmax(0,6fr)}}
+    @media(min-width:1301px){.config-workspace{grid-template-columns:minmax(0,5fr) minmax(0,5fr)}}
   </style>
   <style>
     .keyboard-row-keypad{display:flex;gap:5px}.keyboard-main{display:flex;flex:1 1 0;gap:5px;min-width:0}.keyboard-numpad{display:grid;flex:0 0 53.333%;grid-template-columns:repeat(4,minmax(0,1fr));grid-auto-rows:43px;gap:5px;min-width:0}
@@ -26,6 +26,12 @@
   </style>
   <style>
     .keyboard-key[data-modifier-active="true"]{outline:2px solid #2563a6;outline-offset:1px}
+  </style>
+  <style>
+    .config-workspace{align-items:stretch}.editor{grid-template-rows:auto minmax(0,1fr) auto;min-height:0}.field.full.actions{flex-direction:row;justify-content:center}#functionField,#commandField{min-height:0}#functionChoice{flex:1;min-height:0}#commandField textarea{flex:1;min-height:60px}.keyboard-layout{width:75%;min-width:540px}.keyboard-row,.keyboard-key{min-height:32.25px}.keyboard-key{padding:3.75px 4.5px;box-shadow:0 1.5px 0 #d9dfe5}.keyboard-key .key-name{font-size:8px;line-height:1.05}.keyboard-key .key-state{right:3px;bottom:1.5px;font-size:7px}.keyboard-numpad{grid-auto-rows:32.25px}
+    @media(min-width:1301px){.config-workspace>.editor{grid-template-columns:minmax(0,1fr) 160px}.config-workspace>.editor>.field.wide{grid-column:1}.config-workspace>.editor>.field:not(.wide):not(.full){grid-column:2}}
+    @media(max-width:1300px){.keyboard-layout{min-width:697.5px}}
+    #sourceKey{flex:1;min-width:0}
   </style>
 </head>
 <body>
