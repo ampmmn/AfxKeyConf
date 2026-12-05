@@ -24,6 +24,9 @@
   <style>
     .list-header{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:8px}.list-header h2{font-size:17px;margin:0}.list-toolbar{margin-bottom:10px}
   </style>
+  <style>
+    .keyboard-key[data-modifier-active="true"]{outline:2px solid #2563a6;outline-offset:1px}
+  </style>
 </head>
 <body>
   <header>
@@ -126,6 +129,7 @@
   const state = {mode:'NORMAL', entries:{NORMAL:[], GVIEW:[], TVIEW:[]}, catalog:{NORMAL:[], GVIEW:[], TVIEW:[]}, version:'', dirty:false, deleteOnSave:false, capturing:false, keyboardSelection:null};
   const byId = id => document.getElementById(id);
   const modifierChecks = [['modShift',1], ['modCtrl',2], ['modAlt',4]];
+  const keyboardModifierBits = new Map([[16,1], [17,2], [18,4]]);
   const modifierSourceKeyCodes = new Set([16,17,18,91,92,160,161,162,163,164,165]);
   const isModifierSourceKeyCode = code => modifierSourceKeyCodes.has(code);
   const isFunctionKeyCode = code => code >= 112 && code <= 123;
@@ -247,6 +251,7 @@
   function renderKeyboardItem(item, modifier, selected, numpad=false) {
     if (item.gap) return `<span class="keyboard-spacer" aria-hidden="true" style="flex:${item.gap}"></span>`;
     const input = String(modifier * 1000 + item.code).padStart(4,'0');
+    const modifierBit = keyboardModifierBits.get(item.code);
     const modifierSourceKey = isModifierSourceKeyCode(item.code);
     const entry = currentEntries().find(candidate=>candidate.input===input);
     const standard = state.catalog[state.mode].find(candidate=>candidate.code===input);
@@ -261,14 +266,18 @@
     } else {
       description += '割り当てなし';
     }
-    if (modifierSourceKey) description += '\n修飾キーは単独の割り当て元として選択できません';
+    if (modifierBit) description += '\nクリックすると表示する修飾キーを切り替えます';
+    else if (modifierSourceKey) description += '\n修飾キーは割り当て元として選択できません';
     if (item.code === 9) description += '\nTABキーはこのツールでは設定できません';
     if (state.mode === 'NORMAL' && isFunctionKeyCode(item.code)) description += '\nファイル管理画面ではF1～F12の機能割り当てを設定できません';
     if (state.mode === 'NORMAL' && isNumpadFunctionKeyCode(item.code)) description += '\nファイル管理画面ではテンキー1～9の機能割り当てを設定できません';
     const stateLabel = entry ? '個別' : standard ? '標準' : '';
     const ariaLabel = `${item.label}。${description.replaceAll('\n','。')}`;
     const layoutStyle = numpad && item.width >= 2 ? `grid-column:span ${item.width}` : `flex:${item.width}`;
-    return `<button type="button" class="keyboard-key ${item.extra}" style="${layoutStyle}" data-key-code="${item.code}" data-state="${stateName}"${modifierSourceKey?' aria-disabled="true"':''}${input===selected?' data-selected="true"':''} title="${escapeHtml(description)}" aria-label="${escapeHtml(ariaLabel)}"><span class="key-name">${escapeHtml(item.label)}</span>${stateLabel?`<span class="key-state">${stateLabel}</span>`:''}</button>`;
+    const modifierAttributes = modifierBit
+      ? ` aria-pressed="${!!(modifier & modifierBit)}" data-modifier-active="${!!(modifier & modifierBit)}"`
+      : modifierSourceKey ? ' aria-disabled="true"' : '';
+    return `<button type="button" class="keyboard-key ${item.extra}" style="${layoutStyle}" data-key-code="${item.code}" data-state="${stateName}"${modifierAttributes}${input===selected?' data-selected="true"':''} title="${escapeHtml(description)}" aria-label="${escapeHtml(ariaLabel)}"><span class="key-name">${escapeHtml(item.label)}</span>${stateLabel?`<span class="key-state">${stateLabel}</span>`:''}</button>`;
   }
 
   function renderKeyboard() {
@@ -499,8 +508,17 @@
   byId('keyboardModifier').addEventListener('change',renderKeyboard);
   byId('keyboard').addEventListener('click',event=>{
     const key = event.target.closest('[data-key-code]');
-    if (!key || key.getAttribute('aria-disabled') === 'true') return;
-    const input = String(Number(byId('keyboardModifier').value) * 1000 + Number(key.dataset.keyCode)).padStart(4,'0');
+    if (!key) return;
+    const keyCode = Number(key.dataset.keyCode);
+    const modifierBit = keyboardModifierBits.get(keyCode);
+    if (modifierBit) {
+      const currentModifier = Number(byId('keyboardModifier').value);
+      byId('keyboardModifier').value = String(currentModifier ^ modifierBit);
+      renderKeyboard();
+      return;
+    }
+    if (key.getAttribute('aria-disabled') === 'true') return;
+    const input = String(Number(byId('keyboardModifier').value) * 1000 + keyCode).padStart(4,'0');
     writeSourceCode(input);
     state.keyboardSelection = input;
     refreshSelectedMapping();
