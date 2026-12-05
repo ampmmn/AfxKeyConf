@@ -28,14 +28,22 @@
     .keyboard-key[data-modifier-active="true"]{outline:2px solid #2563a6;outline-offset:1px}
   </style>
   <style>
-    .config-workspace{align-items:stretch}.editor{grid-template-rows:auto minmax(0,1fr) auto;min-height:0}.field.full.actions{flex-direction:row;justify-content:center}#functionField,#commandField{min-height:0}#functionChoice{flex:1;min-height:0}#commandField textarea{flex:1;min-height:60px}.keyboard-layout{width:75%;min-width:540px}.keyboard-row,.keyboard-key{min-height:32.25px}.keyboard-key{padding:3.75px 4.5px;box-shadow:0 1.5px 0 #d9dfe5}.keyboard-key .key-name{font-size:8px;line-height:1.05}.keyboard-key .key-state{right:3px;bottom:1.5px;font-size:7px}.keyboard-numpad{grid-auto-rows:32.25px}
+    .config-workspace{align-items:stretch}.editor{grid-template-rows:auto minmax(0,1fr) auto auto;min-height:0}.field.full.actions{grid-row:4;flex-direction:row;justify-content:center}#functionField,#commandField{min-height:0}#functionChoice{flex:1;min-height:0}#commandField{grid-row:2/4}#commandField textarea{flex:0 0 96px;height:96px;min-height:72px}.macro-guide{display:flex;flex:1;min-height:0;flex-direction:column;gap:6px;margin-top:3px}.macro-guide h3{margin:0;font-size:13px;color:#39495b}.macro-guide-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:5px 12px;align-content:start;flex:1;min-height:0;max-height:230px;overflow-y:auto;margin:0;padding:2px 6px 2px 0;list-style:none}.macro-guide-list li{min-width:0}.macro-insert{display:grid;grid-template-columns:max-content minmax(0,1fr);align-items:start;gap:6px;width:100%;padding:3px 4px;border:1px solid transparent;border-radius:4px;background:transparent;color:inherit;text-align:left;cursor:pointer;font:inherit;font-size:12px;line-height:1.35}.macro-insert:hover{background:#e8eef5}.macro-insert:focus-visible{outline:2px solid #2563a6;outline-offset:1px;background:#fff}.macro-guide-list code{font-size:12px;font-weight:700;color:#24364b;white-space:nowrap}.keyboard-layout{width:75%;min-width:540px}.keyboard-row,.keyboard-key{min-height:32.25px}.keyboard-key{padding:3.75px 4.5px;box-shadow:0 1.5px 0 #d9dfe5}.keyboard-key .key-name{font-size:8px;line-height:1.05}.keyboard-key .key-state{right:3px;bottom:1.5px;font-size:7px}.keyboard-numpad{grid-auto-rows:32.25px}
     @media(min-width:1301px){.config-workspace>.editor{grid-template-columns:minmax(0,1fr) 160px}.config-workspace>.editor>.field.wide{grid-column:1}.config-workspace>.editor>.field:not(.wide):not(.full){grid-column:2}}
     @media(max-width:1300px){.keyboard-layout{min-width:697.5px}}
+    @media(max-width:700px){.macro-guide-list{grid-template-columns:minmax(0,1fr);max-height:200px}}
     #sourceKey{flex:1;min-width:0}
   </style>
   <style>
     main{padding-bottom:100px}.save-float{position:fixed;right:20px;bottom:20px;z-index:1000;display:flex;align-items:center;gap:12px;max-width:calc(100vw - 32px);padding:10px 12px;border:1px solid #cbd2d9;border-radius:8px;background:#fff;box-shadow:0 4px 16px rgba(32,36,42,.22)}.save-float #dirtyLabel{max-width:320px;overflow-wrap:anywhere}
     @media(max-width:480px){.save-float{right:12px;bottom:12px;left:12px;justify-content:space-between;gap:8px}.save-float #dirtyLabel{max-width:calc(100% - 90px)}}
+  </style>
+  <style>
+    .guide-tabs{display:flex;gap:4px;border-bottom:1px solid #cbd2d9}
+    .guide-tab{padding:6px 12px;border:1px solid transparent;border-bottom:0;border-radius:4px 4px 0 0;background:transparent;color:#39495b;cursor:pointer;font:inherit;font-size:13px}
+    .guide-tab[aria-selected="true"]{border-color:#cbd2d9;background:#fff;font-weight:700}
+    .guide-tab:focus-visible{outline:2px solid #2563a6;outline-offset:1px}
+    .guide-panel{display:flex;flex:1;min-height:0;flex-direction:column;gap:6px}
   </style>
 </head>
 <body>
@@ -79,6 +87,107 @@
             <label for="commandValue">コマンドライン</label>
             <textarea id="commandValue" placeholder="例: notepad &quot;$P\$F&quot;"></textarea>
             <span class="muted">選択した入力キーの4桁コードは保存時に付加されます。コマンド割り当てはファイル管理画面のみ有効です。</span>
+            <section class="macro-guide" id="macroGuide" aria-label="コマンドガイド">
+              <div class="guide-tabs" role="tablist" aria-label="ガイドの種類">
+                <button type="button" class="guide-tab" id="macroTab" role="tab" aria-selected="true" aria-controls="macroPanel" tabindex="0">置換文字ガイド</button>
+                <button type="button" class="guide-tab" id="internalTab" role="tab" aria-selected="false" aria-controls="internalPanel" tabindex="-1">内部命令ガイド</button>
+              </div>
+              <div class="guide-panel" id="macroPanel" role="tabpanel" aria-labelledby="macroTab">
+              <ul class="macro-guide-list" aria-label="置換文字と説明">
+                <li><button type="button" class="macro-insert" data-insert="$F" tabindex="0"><code>$F</code><span>カーソル上のファイル名（$W.$E）</span></button></li>
+                <li><button type="button" class="macro-insert" data-insert="$W" tabindex="-1"><code>$W</code><span>拡張子を除いたファイル名</span></button></li>
+                <li><button type="button" class="macro-insert" data-insert="$E" tabindex="-1"><code>$E</code><span>ファイル名の拡張子</span></button></li>
+                <li><button type="button" class="macro-insert" data-insert="$P" tabindex="-1"><code>$P</code><span>自ファイル窓のパス名</span></button></li>
+                <li><button type="button" class="macro-insert" data-insert="$O" tabindex="-1"><code>$O</code><span>他ファイル窓のパス名</span></button></li>
+                <li><button type="button" class="macro-insert" data-insert="$L" tabindex="-1"><code>$L</code><span>左ファイル窓のパス名</span></button></li>
+                <li><button type="button" class="macro-insert" data-insert="$R" tabindex="-1"><code>$R</code><span>右ファイル窓のパス名</span></button></li>
+                <li><button type="button" class="macro-insert" data-insert="$~" tabindex="-1"><code>$~</code><span>あふの起動パス</span></button></li>
+                <li><button type="button" class="macro-insert" data-insert="$n" tabindex="-1"><code>$n</code><span>変数 n（0～9）に格納された文字列</span></button></li>
+                <li><button type="button" class="macro-insert" data-insert="$MS" tabindex="-1"><code>$MS</code><span>マークファイルを展開</span></button></li>
+                <li><button type="button" class="macro-insert" data-insert="$MF" tabindex="-1"><code>$MF</code><span>マークファイルをフルパスで展開</span></button></li>
+                <li><button type="button" class="macro-insert" data-insert="$MO" tabindex="-1"><code>$MO</code><span>他方のマークファイルをフルパスで展開</span></button></li>
+                <li><button type="button" class="macro-insert" data-insert="$Ms" tabindex="-1"><code>$Ms</code><span>マークファイルをショートファイルネームで展開</span></button></li>
+                <li><button type="button" class="macro-insert" data-insert="$Mf" tabindex="-1"><code>$Mf</code><span>マークファイルをフルパスのショートファイルネームで展開</span></button></li>
+                <li><button type="button" class="macro-insert" data-insert="$Mo" tabindex="-1"><code>$Mo</code><span>他方のマークファイルをショートファイルネームで展開</span></button></li>
+                <li><button type="button" class="macro-insert" data-insert="$mO" tabindex="-1"><code>$mO</code><span>キャンセル時に空文字を返す</span></button></li>
+                <li><button type="button" class="macro-insert" data-insert="$*P" tabindex="-1"><code>$*P</code><span>自ファイル窓のマスク文字列</span></button></li>
+                <li><button type="button" class="macro-insert" data-insert="$*O" tabindex="-1"><code>$*O</code><span>他ファイル窓のマスク文字列</span></button></li>
+                <li><button type="button" class="macro-insert" data-insert="$*L" tabindex="-1"><code>$*L</code><span>左ファイル窓のマスク文字列</span></button></li>
+                <li><button type="button" class="macro-insert" data-insert="$*R" tabindex="-1"><code>$*R</code><span>右ファイル窓のマスク文字列</span></button></li>
+                <li><button type="button" class="macro-insert" data-insert="$SP" tabindex="-1"><code>$SP</code><span>自ファイル窓のソート状態</span></button></li>
+                <li><button type="button" class="macro-insert" data-insert="$SO" tabindex="-1"><code>$SO</code><span>他ファイル窓のソート状態</span></button></li>
+                <li><button type="button" class="macro-insert" data-insert="$SL" tabindex="-1"><code>$SL</code><span>左ファイル窓のソート状態</span></button></li>
+                <li><button type="button" class="macro-insert" data-insert="$SR" tabindex="-1"><code>$SR</code><span>右ファイル窓のソート状態</span></button></li>
+                <li><button type="button" class="macro-insert" data-insert="$J?" tabindex="-1"><code>$J?</code><span>マークファイルとマスクの区切り文字を指定</span></button></li>
+                <li><button type="button" class="macro-insert" data-insert="$QN" tabindex="-1"><code>$QN</code><span>マークファイルをダブルクォートで括らない</span></button></li>
+                <li><button type="button" class="macro-insert" data-insert="$I?&quot;mes&quot;" tabindex="-1"><code>$I?&quot;mes&quot;</code><span>書式に従った入力ボックスを開く</span></button></li>
+                <li><button type="button" class="macro-insert" data-insert="$IT&quot;text&quot;" tabindex="-1"><code>$IT&quot;text&quot;</code><span>$I?で表示する初期内容を設定</span></button></li>
+                <li><button type="button" class="macro-insert" data-insert="$MN&quot;file&quot;" tabindex="-1"><code>$MN&quot;file&quot;</code><span>ユーザー定義メニューを開く</span></button></li>
+                <li><button type="button" class="macro-insert" data-insert="$MT&quot;title&quot;" tabindex="-1"><code>$MT&quot;title&quot;</code><span>$MNのタイトルを上書き</span></button></li>
+                <li><button type="button" class="macro-insert" data-insert="$MP&quot;file&quot;" tabindex="-1"><code>$MP&quot;file&quot;</code><span>$MNのポップアップメニュー版</span></button></li>
+                <li><button type="button" class="macro-insert" data-insert="$V&quot;env&quot;" tabindex="-1"><code>$V&quot;env&quot;</code><span>環境変数 env の値</span></button></li>
+                <li><button type="button" class="macro-insert" data-insert="$#??" tabindex="-1"><code>$#??</code><span>16進数文字コード</span></button></li>
+                <li><button type="button" class="macro-insert" data-insert="$CP" tabindex="-1"><code>$CP</code><span>自ファイル窓のマークをクリア</span></button></li>
+                <li><button type="button" class="macro-insert" data-insert="$CO" tabindex="-1"><code>$CO</code><span>他ファイル窓のマークをクリア</span></button></li>
+                <li><button type="button" class="macro-insert" data-insert="$CL" tabindex="-1"><code>$CL</code><span>左ファイル窓のマークをクリア</span></button></li>
+                <li><button type="button" class="macro-insert" data-insert="$CR" tabindex="-1"><code>$CR</code><span>右ファイル窓のマークをクリア</span></button></li>
+                <li><button type="button" class="macro-insert" data-insert="$CA" tabindex="-1"><code>$CA</code><span>両ファイル窓のマークをクリア</span></button></li>
+                <li><button type="button" class="macro-insert" data-insert="$D" tabindex="-1"><code>$D</code><span>実行後にカーソルを下げる</span></button></li>
+                <li><button type="button" class="macro-insert" data-insert="$K" tabindex="-1"><code>$K</code><span>記述位置にカーソルを置いてキー入力ウィンドウを開く</span></button></li>
+                <li><button type="button" class="macro-insert" data-insert="$k" tabindex="-1"><code>$k</code><span>文字列選択の開始位置を指定</span></button></li>
+                <li><button type="button" class="macro-insert" data-insert="$&quot;" tabindex="-1"><code>$&quot;</code><span>二重引用符（&quot;）を表す</span></button></li>
+                <li><button type="button" class="macro-insert" data-insert="$$" tabindex="-1"><code>$$</code><span>ドル記号（$）を表す</span></button></li>
+              </ul>
+              <span class="muted">パス名の末尾に \ は付きません。パス名の置換文字を小文字（$p、$o、$l、$r）で記述するとショートファイルネームになります。</span>
+              </div>
+              <div class="guide-panel hidden" id="internalPanel" role="tabpanel" aria-labelledby="internalTab">
+                <ul class="macro-guide-list" aria-label="内部命令と説明">
+                  <li><button type="button" class="macro-insert" data-insert="&amp;CD " tabindex="-1"><code>&amp;CD</code><span>指定したパスに移動</span></button></li>
+                  <li><button type="button" class="macro-insert" data-insert="&amp;EXCD " tabindex="-1"><code>&amp;EXCD</code><span>パス・マスク・ソート状態を変更（-P/-O/-L/-Rなど）</span></button></li>
+                  <li><button type="button" class="macro-insert" data-insert="&amp;SET " tabindex="-1"><code>&amp;SET</code><span>変数 n（0～9）に文字列を格納</span></button></li>
+                  <li><button type="button" class="macro-insert" data-insert="&amp;MASK " tabindex="-1"><code>&amp;MASK</code><span>ファイルマスクを変更</span></button></li>
+                  <li><button type="button" class="macro-insert" data-insert="&amp;MARK " tabindex="-1"><code>&amp;MARK</code><span>指定したファイルをマーク／解除（-D/-F/-U/-!）</span></button></li>
+                  <li><button type="button" class="macro-insert" data-insert="&amp;SORT " tabindex="-1"><code>&amp;SORT</code><span>ソート条件を変更（名前・拡張子・サイズ・日時など）</span></button></li>
+                  <li><button type="button" class="macro-insert" data-insert="&amp;CLIP " tabindex="-1"><code>&amp;CLIP</code><span>文字列をクリップボードに転送</span></button></li>
+                  <li><button type="button" class="macro-insert" data-insert="&amp;TOW" tabindex="-1"><code>&amp;TOW</code><span>反対側のファイル窓にカーソルを移動</span></button></li>
+                  <li><button type="button" class="macro-insert" data-insert="&amp;MAX" tabindex="-1"><code>&amp;MAX</code><span>あふを最大化／元に戻す</span></button></li>
+                  <li><button type="button" class="macro-insert" data-insert="&amp;MIN" tabindex="-1"><code>&amp;MIN</code><span>あふを最小化</span></button></li>
+                  <li><button type="button" class="macro-insert" data-insert="&amp;RELOAD " tabindex="-1"><code>&amp;RELOAD</code><span>ファイル窓を再読み込み（P/O/L/R）</span></button></li>
+                  <li><button type="button" class="macro-insert" data-insert="&amp;CONTEXT " tabindex="-1"><code>&amp;CONTEXT</code><span>コンテキストメニューを表示</span></button></li>
+                  <li><button type="button" class="macro-insert" data-insert="&amp;WAVSTOP" tabindex="-1"><code>&amp;WAVSTOP</code><span>WAV再生を停止</span></button></li>
+                  <li><button type="button" class="macro-insert" data-insert="&amp;SUSIE " tabindex="-1"><code>&amp;SUSIE</code><span>Susie画像Plug-inで画像を表示</span></button></li>
+                  <li><button type="button" class="macro-insert" data-insert="&amp;S_ARC " tabindex="-1"><code>&amp;S_ARC</code><span>Susie書庫Plug-inで仮想フォルダを表示</span></button></li>
+                  <li><button type="button" class="macro-insert" data-insert="&amp;MENU " tabindex="-1"><code>&amp;MENU</code><span>メニュー定義ファイルに従ってメニューを開く</span></button></li>
+                  <li><button type="button" class="macro-insert" data-insert="&amp;PMENU " tabindex="-1"><code>&amp;PMENU</code><span>メニュー定義ファイルに従ってポップアップメニューを開く</span></button></li>
+                  <li><button type="button" class="macro-insert" data-insert="&amp;COPYTO " tabindex="-1"><code>&amp;COPYTO</code><span>指定したパスに複写</span></button></li>
+                  <li><button type="button" class="macro-insert" data-insert="&amp;MOVETO " tabindex="-1"><code>&amp;MOVETO</code><span>指定したパスに移動</span></button></li>
+                  <li><button type="button" class="macro-insert" data-insert="&amp;MELTTO " tabindex="-1"><code>&amp;MELTTO</code><span>指定したパスに展開</span></button></li>
+                  <li><button type="button" class="macro-insert" data-insert="&amp;LDROPTO " tabindex="-1"><code>&amp;LDROPTO</code><span>指定ファイルへ左D&amp;D</span></button></li>
+                  <li><button type="button" class="macro-insert" data-insert="&amp;RDROPTO " tabindex="-1"><code>&amp;RDROPTO</code><span>指定ファイルへ右D&amp;D</span></button></li>
+                  <li><button type="button" class="macro-insert" data-insert="&amp;WDROPTO " tabindex="-1"><code>&amp;WDROPTO</code><span>指定ファイルを起動済みウィンドウへ擬似ドロップ（-A）</span></button></li>
+                  <li><button type="button" class="macro-insert" data-insert="&amp;COPYHIS" tabindex="-1"><code>&amp;COPYHIS</code><span>履歴から選択して複写</span></button></li>
+                  <li><button type="button" class="macro-insert" data-insert="&amp;MOVEHIS" tabindex="-1"><code>&amp;MOVEHIS</code><span>履歴から選択して移動</span></button></li>
+                  <li><button type="button" class="macro-insert" data-insert="&amp;DIVIDE " tabindex="-1"><code>&amp;DIVIDE</code><span>ファイルを分割</span></button></li>
+                  <li><button type="button" class="macro-insert" data-insert="&amp;CONNECT " tabindex="-1"><code>&amp;CONNECT</code><span>ファイルを結合</span></button></li>
+                  <li><button type="button" class="macro-insert" data-insert="&amp;CCTO " tabindex="-1"><code>&amp;CCTO</code><span>集中複写（-Jで相対パス付き）</span></button></li>
+                  <li><button type="button" class="macro-insert" data-insert="&amp;CMTO " tabindex="-1"><code>&amp;CMTO</code><span>集中移動（-Jで相対パス付き）</span></button></li>
+                  <li><button type="button" class="macro-insert" data-insert="&amp;VIEW " tabindex="-1"><code>&amp;VIEW</code><span>テキストビュアで開く</span></button></li>
+                  <li><button type="button" class="macro-insert" data-insert="&amp;EDIT " tabindex="-1"><code>&amp;EDIT</code><span>エディタで開く</span></button></li>
+                  <li><button type="button" class="macro-insert" data-insert="&amp;PRPTY " tabindex="-1"><code>&amp;PRPTY</code><span>プロパティを開く</span></button></li>
+                  <li><button type="button" class="macro-insert" data-insert="&amp;MKS_U" tabindex="-1"><code>&amp;MKS_U</code><span>上のマークにカーソルを合わせる</span></button></li>
+                  <li><button type="button" class="macro-insert" data-insert="&amp;MKS_D" tabindex="-1"><code>&amp;MKS_D</code><span>下のマークにカーソルを合わせる</span></button></li>
+                  <li><button type="button" class="macro-insert" data-insert="&amp;MESCLIP" tabindex="-1"><code>&amp;MESCLIP</code><span>メッセージ窓の内容をクリップボードに転送</span></button></li>
+                  <li><button type="button" class="macro-insert" data-insert="&amp;MESCLR" tabindex="-1"><code>&amp;MESCLR</code><span>メッセージ窓の内容をクリア</span></button></li>
+                  <li><button type="button" class="macro-insert" data-insert="&amp;EJECT " tabindex="-1"><code>&amp;EJECT</code><span>指定ドライブのメディアを取り出す</span></button></li>
+                  <li><button type="button" class="macro-insert" data-insert="&amp;EACH " tabindex="-1"><code>&amp;EACH</code><span>マークしたファイルごとにコマンドを実行して終了待ち</span></button></li>
+                  <li><button type="button" class="macro-insert" data-insert="&amp;EACHNW " tabindex="-1"><code>&amp;EACHNW</code><span>マークしたファイルごとにコマンドを実行（終了待ちなし）</span></button></li>
+                  <li><button type="button" class="macro-insert" data-insert="&amp;REGREN " tabindex="-1"><code>&amp;REGREN</code><span>正規表現による拡張改名（-D/-X/-T/-M）</span></button></li>
+                  <li><button type="button" class="macro-insert" data-insert="&amp;RELD_RD " tabindex="-1"><code>&amp;RELD_RD</code><span>プログラム実行後に登録フォルダ定義を再読み込み</span></button></li>
+                  <li><button type="button" class="macro-insert" data-insert="&amp;VSPMV " tabindex="-1"><code>&amp;VSPMV</code><span>ファイル窓の境界位置を移動</span></button></li>
+                  <li><button type="button" class="macro-insert" data-insert="&amp;HSPMV " tabindex="-1"><code>&amp;HSPMV</code><span>メッセージ窓の行数を指定</span></button></li>
+                </ul>
+              </div>
+            </section>
           </div>
           <div class="field full actions">
             <button type="button" class="button primary" id="assign">割り当てを追加・更新</button>
@@ -151,6 +260,7 @@
   ];
   const mainConfigTargetCodeSet = new Set(mainConfigTargetCodes);
   const keyNames = new Map();
+  let commandSelection = null;
   let captureHandler = null;
 
   const keyboardKey = (label, code, width=1, extra='') => ({label, code, width, extra});
@@ -173,6 +283,62 @@
     const node = byId('status');
     node.textContent = message;
     node.classList.toggle('error', error);
+  }
+
+  function setCommandValue(value) {
+    const textarea = byId('commandValue');
+    textarea.value = value;
+    commandSelection = {start:value.length, end:value.length};
+  }
+
+  function rememberCommandSelection() {
+    const textarea = byId('commandValue');
+    commandSelection = {start:textarea.selectionStart, end:textarea.selectionEnd};
+  }
+
+  function insertCommandMacro(value) {
+    const textarea = byId('commandValue');
+    const selection = document.activeElement === textarea
+      ? {start:textarea.selectionStart, end:textarea.selectionEnd}
+      : commandSelection || {start:textarea.value.length, end:textarea.value.length};
+    const start = Math.min(selection.start, textarea.value.length);
+    const end = Math.min(Math.max(selection.end, start), textarea.value.length);
+    textarea.setRangeText(value, start, end, 'end');
+    const caret = start + value.length;
+    commandSelection = {start:caret, end:caret};
+    textarea.focus();
+    textarea.setSelectionRange(caret, caret);
+  }
+
+  function moveMacroFocus(button, direction) {
+    const buttons = [...button.closest('.guide-panel').querySelectorAll('.macro-insert')];
+    const current = button.getBoundingClientRect();
+    const currentX = current.left + current.width / 2;
+    const currentY = current.top + current.height / 2;
+    const candidates = buttons.filter(candidate => {
+      if (candidate === button) return false;
+      const rect = candidate.getBoundingClientRect();
+      const deltaX = rect.left + rect.width / 2 - currentX;
+      const deltaY = rect.top + rect.height / 2 - currentY;
+      return direction === 'left' ? deltaX < -1
+        : direction === 'right' ? deltaX > 1
+        : direction === 'up' ? deltaY < -1
+        : deltaY > 1;
+    });
+    candidates.sort((left, right) => {
+      const leftRect = left.getBoundingClientRect();
+      const rightRect = right.getBoundingClientRect();
+      const leftX = leftRect.left + leftRect.width / 2 - currentX;
+      const leftY = leftRect.top + leftRect.height / 2 - currentY;
+      const rightX = rightRect.left + rightRect.width / 2 - currentX;
+      const rightY = rightRect.top + rightRect.height / 2 - currentY;
+      const leftPrimary = direction === 'left' || direction === 'right' ? Math.abs(leftX) : Math.abs(leftY);
+      const leftSecondary = direction === 'left' || direction === 'right' ? Math.abs(leftY) : Math.abs(leftX);
+      const rightPrimary = direction === 'left' || direction === 'right' ? Math.abs(rightX) : Math.abs(rightY);
+      const rightSecondary = direction === 'left' || direction === 'right' ? Math.abs(rightY) : Math.abs(rightX);
+      return leftPrimary + leftSecondary * 2 - rightPrimary - rightSecondary * 2;
+    });
+    candidates[0]?.focus();
   }
 
   function escapeHtml(value) {
@@ -353,11 +519,11 @@
       byId('kind').value = entry.kind;
       byId('kind').dispatchEvent(new Event('change'));
       if (entry.kind === 'command') {
-        byId('commandValue').value = entry.value;
+        setCommandValue(entry.value);
         const defaultFunction = state.catalog[state.mode].find(item=>item.code===input);
         choice.value = defaultFunction ? defaultFunction.code : '';
       } else {
-        byId('commandValue').value = '';
+        setCommandValue('');
         if (![...choice.options].some(option=>option.value===entry.value)) {
           const option = document.createElement('option');
           option.value = entry.value;
@@ -372,7 +538,7 @@
 
     byId('kind').value = 'swap';
     byId('kind').dispatchEvent(new Event('change'));
-    byId('commandValue').value = '';
+    setCommandValue('');
     const defaultFunction = state.catalog[state.mode].find(item=>item.code===input);
     choice.value = defaultFunction ? defaultFunction.code : '';
     if (showStatus) {
@@ -512,6 +678,68 @@
     const command = byId('kind').value === 'command';
     byId('functionField').classList.toggle('hidden',command);
     byId('commandField').classList.toggle('hidden',!command);
+  });
+  const commandValue = byId('commandValue');
+  for (const eventName of ['input','select','keyup','mouseup','blur']) {
+    commandValue.addEventListener(eventName,rememberCommandSelection);
+  }
+  byId('macroGuide').addEventListener('mousedown',event=>{
+    if (event.button === 0 && event.target.closest('.macro-insert')) event.preventDefault();
+  });
+  byId('macroGuide').addEventListener('focusin',event=>{
+    const focused = event.target.closest('.macro-insert');
+    if (!focused) return;
+    focused.closest('.guide-panel').querySelectorAll('.macro-insert').forEach(button=>{
+      button.tabIndex = button === focused ? 0 : -1;
+    });
+  });
+  byId('macroGuide').addEventListener('keydown',event=>{
+    const button = event.target.closest('.macro-insert');
+    if (!button) return;
+    const directions = {ArrowLeft:'left', ArrowRight:'right', ArrowUp:'up', ArrowDown:'down'};
+    if (directions[event.key]) {
+      event.preventDefault();
+      moveMacroFocus(button, directions[event.key]);
+    } else if (event.key === 'Home' || event.key === 'End') {
+      event.preventDefault();
+      const buttons = button.closest('.guide-panel').querySelectorAll('.macro-insert');
+      buttons[event.key === 'Home' ? 0 : buttons.length - 1]?.focus();
+    }
+  });
+  byId('macroGuide').addEventListener('click',event=>{
+    const button = event.target.closest('.macro-insert');
+    if (button) insertCommandMacro(button.dataset.insert);
+  });
+  const guideTabs = [...byId('macroGuide').querySelectorAll('[role="tab"]')];
+  function activateGuideTab(tab, focus=false) {
+    guideTabs.forEach(candidate=>{
+      const selected = candidate === tab;
+      candidate.setAttribute('aria-selected',String(selected));
+      candidate.tabIndex = selected ? 0 : -1;
+      const panel = byId(candidate.getAttribute('aria-controls'));
+      panel.classList.toggle('hidden',!selected);
+      if (selected) {
+        panel.querySelectorAll('.macro-insert').forEach((button,index)=>{button.tabIndex=index===0?0:-1;});
+      }
+    });
+    if (focus) tab.focus();
+  }
+  byId('macroGuide').querySelector('.guide-tabs').addEventListener('click',event=>{
+    const tab = event.target.closest('[role="tab"]');
+    if (tab) activateGuideTab(tab);
+  });
+  byId('macroGuide').querySelector('.guide-tabs').addEventListener('keydown',event=>{
+    const tab = event.target.closest('[role="tab"]');
+    if (!tab) return;
+    const index = guideTabs.indexOf(tab);
+    const nextIndex = event.key === 'ArrowRight' ? (index + 1) % guideTabs.length
+      : event.key === 'ArrowLeft' ? (index + guideTabs.length - 1) % guideTabs.length
+      : event.key === 'Home' ? 0
+      : event.key === 'End' ? guideTabs.length - 1
+      : -1;
+    if (nextIndex < 0) return;
+    event.preventDefault();
+    activateGuideTab(guideTabs[nextIndex],true);
   });
   byId('functionSearch').addEventListener('input',renderFunctions);
   byId('search').addEventListener('input',renderEntries);
